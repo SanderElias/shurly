@@ -1,0 +1,438 @@
+<section class="sync-page" aria-labelledby="sync-heading">
+  <header class="page-header">
+    <div class="header-row">
+      <div>
+        <h1 id="sync-heading">P2P Sync &amp; Sharing</h1>
+        <p>
+          Sync your full library across your own devices or share a collection directly
+          browser-to-browser—zero servers, zero accounts.
+        </p>
+      </div>
+      <div class="header-badges">
+        <span class="badge">{{ session.transportLabel() }}</span>
+        <span
+          class="badge"
+          [class.badge--brand]="session.connected() || session.status() === 'synced'"
+        >
+          {{ statusLabel() }}
+        </span>
+      </div>
+    </div>
+  </header>
+
+  @if (copiedNotice()) {
+    <p class="notice-banner" role="status" aria-live="polite">{{ copiedNotice() }}</p>
+  }
+
+  @if (session.error()) {
+    <p class="error-banner" role="alert">{{ session.error() }}</p>
+  }
+
+  <div class="mode-tabs" role="tablist" aria-label="Sync role">
+    <button
+      type="button"
+      role="tab"
+      class="tab-btn"
+      [class.is-active]="activeTab() === 'host'"
+      [attr.aria-selected]="activeTab() === 'host'"
+      (click)="selectTab('host')"
+    >
+      Start a sync (Host)
+    </button>
+    <button
+      type="button"
+      role="tab"
+      class="tab-btn"
+      [class.is-active]="activeTab() === 'join'"
+      [attr.aria-selected]="activeTab() === 'join'"
+      (click)="selectTab('join')"
+    >
+      Join with invite code (Peer)
+    </button>
+  </div>
+
+  @if (session.status() === 'synced' || session.status() === 'syncing') {
+    <article class="card summary-card" aria-live="polite">
+      <div class="summary-header">
+        <div>
+          <h2>
+            @if (session.status() === 'syncing') {
+              Syncing directly with peer...
+            } @else {
+              Sync complete
+            }
+          </h2>
+          <p class="summary-scope">{{ activeScopeTitle() }}</p>
+        </div>
+        @if (session.connected()) {
+          <span class="badge badge--brand">Live WebRTC channel</span>
+        }
+      </div>
+
+      @if (session.scope()?.kind === 'collection') {
+        <p class="privacy-note">
+          Collection-only scope: private bookmarks outside this collection’s tags never leave your
+          device.
+        </p>
+      }
+
+      @if (session.lastSummary(); as summary) {
+        <dl class="stats-grid">
+          <div class="stat-item">
+            <dt>Bookmarks added</dt>
+            <dd>{{ summary.bookmarksAdded }}</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Bookmarks updated</dt>
+            <dd>{{ summary.bookmarksUpdated }}</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Bookmarks removed</dt>
+            <dd>{{ summary.bookmarksDeleted }}</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Collections synced</dt>
+            <dd>{{ summary.collectionsAdded + summary.collectionsUpdated }}</dd>
+          </div>
+          <div class="stat-item">
+            <dt>Sent to peer</dt>
+            <dd>{{ summary.sentBookmarks }} links</dd>
+          </div>
+        </dl>
+
+        @if (summary.rejectedCount > 0) {
+          <p class="field-hint">
+            Governance rules enforced: ignored {{ summary.rejectedCount }} out-of-scope or
+            unauthorized change(s).
+          </p>
+        }
+      }
+
+      <div class="action-row">
+        @if (session.connected()) {
+          <button
+            type="button"
+            class="btn-primary btn-sm"
+            [disabled]="session.status() === 'syncing'"
+            (click)="syncAgain()"
+          >
+            Sync again
+          </button>
+        }
+        <a routerLink="/" class="btn btn-sm">Open library</a>
+        <button type="button" class="btn-ghost btn-sm" (click)="startOver()">
+          {{ session.connected() ? 'Disconnect' : 'Start another sync' }}
+        </button>
+      </div>
+    </article>
+  }
+
+  @if (activeTab() === 'host' && session.status() !== 'synced' && session.status() !== 'syncing') {
+    <div class="workflow-grid">
+      <article class="card step-card">
+        <div class="step-heading">
+          <span class="step-number">1</span>
+          <h2>Choose what to sync</h2>
+        </div>
+
+        <fieldset class="scope-fieldset">
+          <legend class="sr-only">Sync scope</legend>
+
+          <label class="scope-option" [class.is-selected]="hostScopeKind() === 'personal'">
+            <input
+              type="radio"
+              name="hostScope"
+              value="personal"
+              [checked]="hostScopeKind() === 'personal'"
+              (change)="setHostScopeKind('personal')"
+            />
+            <div>
+              <strong>Personal library (Your own devices)</strong>
+              <p>
+                Syncs all {{ store.bookmarks().length }} bookmarks,
+                {{ store.collections().length }} collections, deletions, and usage counters.
+              </p>
+            </div>
+          </label>
+
+          <label class="scope-option" [class.is-selected]="hostScopeKind() === 'collection'">
+            <input
+              type="radio"
+              name="hostScope"
+              value="collection"
+              [checked]="hostScopeKind() === 'collection'"
+              (change)="setHostScopeKind('collection')"
+            />
+            <div>
+              <strong>Share a named collection</strong>
+              <p>
+                Only shares bookmarks matching the collection’s tags—your private bookmarks stay
+                isolated on this device.
+              </p>
+            </div>
+          </label>
+        </fieldset>
+
+        @if (hostScopeKind() === 'collection') {
+          @if (store.collections().length === 0) {
+            <p class="field-hint">
+              You don’t have any collections yet.
+              <a routerLink="/">Create a collection in your library</a> first to share it.
+            </p>
+          } @else {
+            <div class="field-group">
+              <label for="collection-select">Collection to share</label>
+              <select
+                id="collection-select"
+                [value]="selectedCollection()?.id ?? ''"
+                (change)="onCollectionChange($event)"
+              >
+                @for (collection of store.collections(); track collection.id) {
+                  <option [value]="collection.id">
+                    {{ collection.name }} ({{
+                      collection.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only'
+                    }}
+                    · {{ store.collectionBookmarkCounts().get(collection.id) ?? 0 }} links)
+                  </option>
+                }
+              </select>
+            </div>
+
+            @if (selectedCollection(); as col) {
+              <div class="collection-preview">
+                <div class="collection-preview-row">
+                  <span
+                    class="badge"
+                    [class.badge--collab]="col.shareMode === 'collaborative'"
+                    [class.badge--readonly]="col.shareMode === 'readonly'"
+                  >
+                    {{ col.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only' }}
+                  </span>
+                  <span class="field-hint">
+                    @if (col.shareMode === 'collaborative') {
+                      Peers can contribute links carrying at least one tag below. Only the creator
+                      can change tag rules.
+                    } @else {
+                      Peers receive your curated links but cannot add or edit links in your
+                      collection.
+                    }
+                  </span>
+                </div>
+                <div class="tag-list">
+                  @for (tag of col.tags; track tag) {
+                    <span class="badge">#{{ tag }}</span>
+                  }
+                </div>
+              </div>
+            }
+          }
+        }
+
+        <div class="action-row">
+          <button
+            type="button"
+            class="btn-primary"
+            [disabled]="!canCreateHostOffer()"
+            (click)="createInvite()"
+          >
+            @if (session.status() === 'creating-offer') {
+              Gathering connection info...
+            } @else if (session.localCode()) {
+              Regenerate invite code
+            } @else {
+              Create invite code
+            }
+          </button>
+
+          @if (session.status() !== 'idle') {
+            <button type="button" class="btn-ghost btn-sm" (click)="startOver()">Reset</button>
+          }
+        </div>
+      </article>
+
+      @if (session.role() === 'host' && session.localCode()) {
+        <article class="card step-card">
+          <div class="step-heading">
+            <span class="step-number">2</span>
+            <h2>Send invite code to peer</h2>
+          </div>
+          <p class="step-help">
+            Copy this one-time code and send it to your other device or friend (chat, email, AirDrop,
+            etc.). Keep this tab open until they send back a reply code.
+          </p>
+
+          <div class="field-group">
+            <label for="host-offer-code">Your invite code</label>
+            <textarea
+              id="host-offer-code"
+              class="code-box"
+              rows="4"
+              readonly
+              [value]="session.localCode()"
+            ></textarea>
+            <p class="field-hint">{{ session.localCode().length }} characters (compressed WebRTC SDP)</p>
+          </div>
+
+          <div class="action-row">
+            <button type="button" class="btn-primary btn-sm" (click)="copyLocalCode()">
+              Copy invite code
+            </button>
+          </div>
+        </article>
+
+        <article class="card step-card">
+          <div class="step-heading">
+            <span class="step-number">3</span>
+            <h2>Paste peer’s reply code</h2>
+          </div>
+          <p class="step-help">
+            Once your peer accepts the invite on their Sync page, paste their reply code below to
+            open the direct P2P channel.
+          </p>
+
+          <div class="field-group">
+            <label for="host-answer-input">Peer reply code</label>
+            <textarea
+              id="host-answer-input"
+              class="code-box"
+              rows="4"
+              placeholder="Paste shurly1:... reply code here"
+              [value]="answerInput()"
+              (input)="onAnswerInput($event)"
+            ></textarea>
+          </div>
+
+          <div class="action-row">
+            <button
+              type="button"
+              class="btn-primary"
+              [disabled]="!answerInput().trim() || session.status() === 'connecting'"
+              (click)="connectWithAnswer()"
+            >
+              {{ session.status() === 'connecting' ? 'Connecting...' : 'Connect & sync' }}
+            </button>
+          </div>
+        </article>
+      }
+    </div>
+  }
+
+  @if (activeTab() === 'join' && session.status() !== 'synced' && session.status() !== 'syncing') {
+    <div class="workflow-grid">
+      <article class="card step-card">
+        <div class="step-heading">
+          <span class="step-number">1</span>
+          <h2>Paste invite code from host</h2>
+        </div>
+        <p class="step-help">
+          Paste the <code>shurly1:...</code> invite code generated by the host device. You’ll see
+          whether it’s a personal sync or a shared collection before connecting.
+        </p>
+
+        <div class="field-group">
+          <label for="join-offer-input">Host invite code</label>
+          <textarea
+            id="join-offer-input"
+            class="code-box"
+            rows="4"
+            placeholder="Paste shurly1:... invite code here"
+            [value]="offerInput()"
+            (input)="onOfferInput($event)"
+          ></textarea>
+        </div>
+
+        @if (offerPreview(); as preview) {
+          <div class="preview-box" role="status">
+            <strong>Detected invite:</strong>
+            @if (preview.scope.kind === 'personal') {
+              <span>Personal Library Sync (all bookmarks &amp; collections)</span>
+            } @else {
+              <span>
+                Collection “{{ preview.scope.collectionName || preview.scope.collectionId }}”
+                @if (preview.scope.shareMode) {
+                  <span
+                    class="badge"
+                    [class.badge--collab]="preview.scope.shareMode === 'collaborative'"
+                    [class.badge--readonly]="preview.scope.shareMode === 'readonly'"
+                  >
+                    {{ preview.scope.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only' }}
+                  </span>
+                }
+              </span>
+            }
+          </div>
+        }
+
+        <div class="action-row">
+          <button
+            type="button"
+            class="btn-primary"
+            [disabled]="!offerInput().trim() || session.status() === 'creating-answer'"
+            (click)="acceptInvite()"
+          >
+            {{
+              session.status() === 'creating-answer'
+                ? 'Creating reply code...'
+                : 'Accept invite & create reply'
+            }}
+          </button>
+          @if (session.status() !== 'idle') {
+            <button type="button" class="btn-ghost btn-sm" (click)="startOver()">Reset</button>
+          }
+        </div>
+      </article>
+
+      @if (session.role() === 'joiner' && session.localCode()) {
+        <article class="card step-card">
+          <div class="step-heading">
+            <span class="step-number">2</span>
+            <h2>Send reply code back to host</h2>
+          </div>
+          <p class="step-help">
+            Copy this reply code back to the host. Keep this tab open—sync will start automatically
+            as soon as the host clicks <strong>Connect &amp; sync</strong>.
+          </p>
+
+          <div class="field-group">
+            <label for="join-answer-code">Your reply code</label>
+            <textarea
+              id="join-answer-code"
+              class="code-box"
+              rows="4"
+              readonly
+              [value]="session.localCode()"
+            ></textarea>
+            <p class="field-hint">
+              Waiting for host connection ({{ session.localCode().length }} characters)...
+            </p>
+          </div>
+
+          <div class="action-row">
+            <button type="button" class="btn-primary btn-sm" (click)="copyLocalCode()">
+              Copy reply code
+            </button>
+          </div>
+        </article>
+      }
+    </div>
+  }
+
+  <footer class="card info-footer">
+    <h2>How zero-server P2P sync works</h2>
+    <ul>
+      <li>
+        <strong>Direct browser-to-browser</strong>: Bookmarks travel over an encrypted WebRTC
+        DataChannel straight between peers—no central database ever stores your links.
+      </li>
+      <li>
+        <strong>Strict privacy isolation</strong>: Personal sync is strictly separated from
+        collection sharing. Sharing a collection only transmits links matching that collection’s
+        tags.
+      </li>
+      <li>
+        <strong>Deterministic merge</strong>: Concurrent edits resolve cleanly with timestamps,
+        tombstones for deletions, and conflict-free per-device usage counters.
+      </li>
+    </ul>
+  </footer>
+</section>

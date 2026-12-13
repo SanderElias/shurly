@@ -14,6 +14,12 @@ import {
   bookmarkMatchesCollection,
 } from './models/collection.model';
 import { LibraryBackup } from './models/library-backup.model';
+import { SyncMergeSummary, SyncScope, SyncSnapshot } from './models/sync.model';
+import {
+  extractSyncSnapshot,
+  mergeSyncSnapshot,
+  mergeUsageCounters,
+} from './sync/sync-engine';
 
 const DEVICE_ID_META_KEY = 'deviceId';
 
@@ -22,18 +28,6 @@ function createId(): string {
     return globalThis.crypto.randomUUID();
   }
   return `shurly-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function mergeUsageCounters(
-  a: Readonly<Record<string, number>>,
-  b: Readonly<Record<string, number>>,
-): Record<string, number> {
-  const merged: Record<string, number> = { ...a };
-  for (const [peerId, count] of Object.entries(b)) {
-    const prev = merged[peerId] ?? 0;
-    merged[peerId] = Math.max(prev, count);
-  }
-  return merged;
 }
 
 @Service()
@@ -415,6 +409,43 @@ export class LibraryStore {
       bookmarksMerged: changedBookmarks.length,
       collectionsMerged: changedCollections.length,
     };
+  }
+
+  async buildSyncSnapshot(scope: SyncScope): Promise<SyncSnapshot> {
+    await this.whenReady;
+    return extractSyncSnapshot(
+      {
+        bookmarks: this._rawBookmarks(),
+        collections: this._rawCollections(),
+      },
+      scope,
+      this._deviceId(),
+    );
+  }
+
+  async applySyncSnapshot(incoming: SyncSnapshot, scope: SyncScope): Promise<SyncMergeSummary> {
+    await this.whenReady;
+    const result = mergeSyncSnapshot(
+      {
+        bookmarks: this._rawBookmarks(),
+        collections: this._rawCollections(),
+      },
+      incoming,
+      scope,
+      this._deviceId(),
+    );
+
+    if (result.changedBookmarks.length > 0) {
+      this._rawBookmarks.set(result.bookmarks);
+      await this.db.putBookmarks(result.changedBookmarks);
+    }
+
+    if (result.changedCollections.length > 0) {
+      this._rawCollections.set(result.collections);
+      await this.db.putCollections(result.changedCollections);
+    }
+
+    return result.summary;
   }
 
   private async hydrate(): Promise<void> {

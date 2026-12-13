@@ -64,7 +64,7 @@ ShURLy is configured for **Cloudflare Workers with Static Assets** via `wrangler
 
 - **Build command**: `pnpm run build`
 - **Deploy command**: `npx wrangler deploy`
-- Static files and SPA routes (`/`, `/tools`, `/about`, `/share-target`) are served straight from Cloudflare's edge (`not_found_handling = "single-page-application"`, `0` Worker invocations).
+- Static files and SPA routes (`/`, `/sync`, `/tools`, `/about`, `/share-target`) are served straight from Cloudflare's edge (`not_found_handling = "single-page-application"`, `0` Worker invocations).
 - `/api/title` runs `worker/index.js` (`run_worker_first = ["/api/*"]`) with origin locking, SSRF protection, a 64 KB HTML cap, and 24-hour edge caching.
 
 ---
@@ -72,5 +72,6 @@ ShURLy is configured for **Cloudflare Workers with Static Assets** via `wrangler
 ## Roadmap
 
 1. **Phase 1 (Live)**: Core local-first app, IndexedDB + Signals store, tags, named collections, bookmarklet, HTML import, JSON backup/merge, PWA + Android Share Target, optional title lookup endpoint.
-2. **Phase 2 (Next)**: Peer-to-peer WebRTC sync with a pluggable `SignalingTransport`—starting zero-server (manual/QR pairing) for personal multi-device sync and read-only / collaborative shared collections, followed by automatic encrypted relay discovery.
-3. **Phase 3 (Later)**: Usage insights (`usedByMe` vs. `usedByOthers`), optional cloud file backups, and a companion browser extension.
+2. **Phase 2 (Live — Option A)**: Zero-server peer-to-peer WebRTC sync (`/sync`) with deterministic merge (LWW + tombstones + per-device usage counters), strict Personal vs. Collection isolation, read-only / collaborative shared collections, creator-only tag-rule enforcement, and a pluggable `SignalingTransport` ready for QR codes & automatic encrypted relay discovery (Option B).
+3. **Phase 2.5 (Next)**: Automatic encrypted relay signaling (`Option B`), Web Crypto cryptographic ownership signatures, and async snapshot link sharing (`Option C`).
+4. **Phase 3 (Later)**: Usage insights (`usedByMe` vs. `usedByOthers`), optional cloud file backups, and a companion browser extension.

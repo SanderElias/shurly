@@ -1,0 +1,246 @@
+.sync-page,
+.page-header,
+.workflow-grid,
+.step-card,
+.collection-preview,
+.summary-card,
+.info-footer {
+  display: grid;
+}
+
+.sync-page {
+  gap: var(--size-5);
+}
+
+.workflow-grid {
+  gap: var(--size-4);
+}
+
+.step-card,
+.summary-card {
+  gap: var(--size-3);
+  align-content: start;
+}
+
+.page-header,
+.collection-preview,
+.info-footer {
+  gap: var(--size-2);
+}
+
+.header-row,
+.summary-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--size-3);
+}
+
+.page-header h1 {
+  margin: 0;
+  font-size: var(--font-size-5);
+}
+
+.page-header p,
+.summary-scope {
+  margin: var(--size-1) 0 0;
+  color: var(--text-2);
+}
+
+.summary-scope {
+  font-weight: var(--font-weight-6);
+}
+
+.header-badges,
+.action-row,
+.collection-preview-row,
+.preview-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-2);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-1);
+}
+
+.notice-banner,
+.error-banner,
+.privacy-note,
+.preview-box {
+  margin: 0;
+  padding: var(--size-2) var(--size-3);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-0);
+}
+
+.notice-banner,
+.preview-box {
+  background: var(--brand-soft);
+}
+
+.error-banner {
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: var(--font-weight-6);
+}
+
+.privacy-note {
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+
+.mode-tabs {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--size-2);
+  padding: var(--size-1);
+  border-radius: var(--radius-card);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  justify-self: start;
+}
+
+.tab-btn {
+  --_bg: transparent;
+  --_border: transparent;
+  --_ink-shadow: none;
+  box-shadow: none;
+  border-radius: var(--radius-control);
+  padding: var(--size-2) var(--size-3);
+  font-size: var(--font-size-0);
+  font-weight: var(--font-weight-6);
+  color: var(--text-2);
+}
+
+.tab-btn.is-active {
+  --_bg: var(--brand);
+  --_border: var(--brand);
+  --_text: var(--brand-ink);
+  color: var(--brand-ink);
+}
+
+.step-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+}
+
+.step-heading h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+}
+
+.step-number {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
+  border-radius: var(--radius-pill);
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-size: var(--font-size-0);
+  font-weight: var(--font-weight-7);
+  flex-shrink: 0;
+}
+
+.step-help {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.scope-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: var(--size-3);
+}
+
+.scope-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--size-2);
+  align-items: start;
+  padding: var(--size-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.scope-option.is-selected {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.scope-option input[type='radio'] {
+  margin-block-start: 0.25rem;
+}
+
+.scope-option p {
+  margin: var(--size-1) 0 0;
+  font-size: var(--font-size-0);
+  color: var(--text-2);
+}
+
+.collection-preview,
+.stat-item {
+  padding: var(--size-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+}
+
+.code-box {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  word-break: break-all;
+  resize: vertical;
+}
+
+.summary-card {
+  border-color: var(--brand);
+}
+
+.summary-header h2 {
+  margin: 0;
+  font-size: var(--font-size-4);
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: var(--size-2);
+  margin: 0;
+}
+
+.stat-item dt {
+  font-size: var(--font-size-0);
+  color: var(--text-2);
+}
+
+.stat-item dd {
+  margin: var(--size-1) 0 0;
+  font-size: var(--font-size-4);
+  font-weight: var(--font-weight-7);
+}
+
+.info-footer h2 {
+  margin: 0;
+  font-size: var(--font-size-2);
+}
+
+.info-footer ul {
+  margin: 0;
+  padding-inline-start: var(--size-4);
+  display: grid;
+  gap: var(--size-1);
+  color: var(--text-2);
+  font-size: var(--font-size-0);
+}

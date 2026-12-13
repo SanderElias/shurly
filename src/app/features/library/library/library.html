@@ -126,6 +126,13 @@
           >
             + Add to collection
           </button>
+          <a
+            class="btn btn-sm"
+            routerLink="/sync"
+            [queryParams]="{ collection: collection.id }"
+          >
+            Share / Sync
+          </a>
           <button
             type="button"
             class="btn-ghost btn-sm"
