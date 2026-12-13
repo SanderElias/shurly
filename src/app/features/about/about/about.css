@@ -1,0 +1,117 @@
+.about-page {
+  display: grid;
+  gap: var(--size-6);
+}
+
+.hero {
+  display: grid;
+  gap: var(--size-3);
+  justify-items: start;
+  padding: var(--size-6);
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: var(--font-size-5);
+  line-height: var(--font-lineheight-1);
+}
+
+.lead {
+  margin: 0;
+  font-size: var(--font-size-2);
+  color: var(--text-2);
+  line-height: var(--font-lineheight-3);
+  max-inline-size: 62ch;
+}
+
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2);
+  margin-block-start: var(--size-1);
+}
+
+.section {
+  display: grid;
+  gap: var(--size-4);
+}
+
+.section-intro {
+  display: grid;
+  gap: var(--size-1);
+}
+
+.section-intro h2 {
+  margin: 0;
+  font-size: var(--font-size-4);
+}
+
+.section-intro p {
+  margin: 0;
+  color: var(--text-2);
+  max-inline-size: 64ch;
+}
+
+.prior-grid,
+.principles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  gap: var(--size-4);
+}
+
+.prior-card,
+.principle-card {
+  display: grid;
+  gap: var(--size-2);
+  align-content: start;
+}
+
+.prior-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.prior-card h3,
+.principle-card h3 {
+  margin: 0;
+  font-size: var(--font-size-2);
+}
+
+.prior-card p,
+.principle-card p {
+  margin: 0;
+  color: var(--text-2);
+  line-height: var(--font-lineheight-3);
+}
+
+.takeaway {
+  padding-block-start: var(--size-2);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-1);
+  font-size: var(--font-size-0);
+}
+
+.roadmap-card {
+  display: grid;
+  gap: var(--size-3);
+}
+
+.roadmap-card h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+}
+
+.roadmap-list {
+  margin: 0;
+  padding-inline-start: var(--size-5);
+  display: grid;
+  gap: var(--size-2);
+  color: var(--text-2);
+  line-height: var(--font-lineheight-3);
+}
+
+.roadmap-list strong {
+  color: var(--text-1);
+}

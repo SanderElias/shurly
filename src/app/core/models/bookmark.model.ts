@@ -1,0 +1,159 @@
+export interface Bookmark {
+  readonly id: string;
+  readonly url: string;
+  readonly title: string;
+  readonly description: string;
+  readonly tags: readonly string[];
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly deletedAt: number | null;
+  readonly usage: Readonly<Record<string, number>>;
+}
+
+export interface BookmarkDraft {
+  readonly url: string;
+  readonly title: string;
+  readonly description: string;
+  readonly tags: readonly string[];
+}
+
+export interface TagSummary {
+  readonly name: string;
+  readonly count: number;
+}
+
+export interface UsageSummary {
+  readonly byMe: number;
+  readonly byOthers: number;
+  readonly total: number;
+}
+
+export function normalizeTag(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^#+/, '')
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-_./]/g, '');
+}
+
+export function normalizeTags(tags: readonly string[]): string[] {
+  const unique = new Set<string>();
+  for (const tag of tags) {
+    const normalized = normalizeTag(tag);
+    if (normalized.length > 0) {
+      unique.add(normalized);
+    }
+  }
+  return Array.from(unique);
+}
+
+export function parseTagsInput(raw: string): string[] {
+  return normalizeTags(raw.split(/[,;\n]+/));
+}
+
+export function normalizeUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  const candidate = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) ? trimmed : `https://${trimmed}`;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+export function extractHostname(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+const OPAQUE_SEGMENT_RE =
+  /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9_-]{8,})$/;
+
+function isHumanSlugSegment(segment: string): boolean {
+  if (segment.length < 3) {
+    return false;
+  }
+  // Segments with hyphens or underscores separating words are usually readable slugs.
+  const hasWordSeparators = /[-_]/.test(segment);
+  if (hasWordSeparators) {
+    const words = segment.split(/[-_]+/).filter(Boolean);
+    const letterWords = words.filter((w) => /[a-zA-Z]{2,}/.test(w));
+    return letterWords.length >= 1 && !/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(segment);
+  }
+  // Single-word segments: allow plain alphabetic words, skip opaque IDs/hashes with mixed digits/case.
+  if (/[0-9]/.test(segment)) {
+    return false;
+  }
+  if (/^[a-z]+$/.test(segment) || /^[A-Z][a-z]+$/.test(segment)) {
+    return segment.length >= 3 && segment.length <= 40;
+  }
+  return !OPAQUE_SEGMENT_RE.test(segment);
+}
+
+/**
+ * Derives a clean, human-readable fallback title from a URL when no explicit
+ * or fetched page title is available (e.g. "Angular signal forms — angular.dev").
+ */
+export function deriveTitleFromUrl(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+
+  const host = parsed.hostname.replace(/^www\./, '');
+  const rawSegments = parsed.pathname.split('/').filter(Boolean);
+
+  for (let i = rawSegments.length - 1; i >= 0; i--) {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(rawSegments[i]);
+    } catch {
+      decoded = rawSegments[i];
+    }
+
+    const stripped = decoded
+      .replace(/\.(?:html?|php|aspx?|jsp|md|txt)$/i, '')
+      .trim();
+
+    if (!stripped || stripped.toLowerCase() === 'index') {
+      continue;
+    }
+
+    if (isHumanSlugSegment(stripped)) {
+      const words = stripped.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+      const readable = words.charAt(0).toUpperCase() + words.slice(1);
+      return `${readable} — ${host}`;
+    }
+  }
+
+  return host;
+}
+
+export function getUsageSummary(bookmark: Bookmark, deviceId: string): UsageSummary {
+  let byMe = 0;
+  let byOthers = 0;
+  for (const [peerId, count] of Object.entries(bookmark.usage)) {
+    const safeCount = Number.isFinite(count) && count > 0 ? count : 0;
+    if (peerId === deviceId) {
+      byMe += safeCount;
+    } else {
+      byOthers += safeCount;
+    }
+  }
+  return { byMe, byOthers, total: byMe + byOthers };
+}

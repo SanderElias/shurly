@@ -1,0 +1,102 @@
+.app-frame {
+  min-block-size: 100dvh;
+  display: grid;
+  grid-template-rows: auto 1fr;
+}
+
+.skip-link {
+  position: absolute;
+  inset-inline-start: var(--size-3);
+  inset-block-start: -100px;
+  z-index: var(--layer-important);
+  padding: var(--size-2) var(--size-3);
+  background: var(--brand);
+  color: var(--brand-ink);
+  border-radius: var(--radius-control);
+  text-decoration: none;
+  font-weight: var(--font-weight-6);
+}
+
+.skip-link:focus {
+  inset-block-start: var(--size-3);
+}
+
+.app-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: var(--layer-3);
+  background: color-mix(in oklab, var(--surface-1) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.header-inner {
+  max-inline-size: var(--layout-max);
+  margin-inline: auto;
+  padding: var(--size-3) var(--size-4);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-3);
+  flex-wrap: wrap;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2);
+  color: var(--text-1);
+  text-decoration: none;
+  font-weight: var(--font-weight-7);
+  font-size: var(--font-size-3);
+  letter-spacing: -0.02em;
+}
+
+.brand-mark {
+  display: block;
+  inline-size: 1.875rem;
+  block-size: 1.875rem;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-subtle);
+}
+
+.primary-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-1);
+}
+
+.primary-nav a {
+  padding: var(--size-1) var(--size-3);
+  border-radius: var(--radius-control);
+  color: var(--text-2);
+  text-decoration: none;
+  font-weight: var(--font-weight-5);
+  transition:
+    background-color 140ms var(--ease-2),
+    color 140ms var(--ease-2);
+}
+
+.primary-nav a:hover {
+  background: var(--surface-2);
+  color: var(--text-1);
+}
+
+.primary-nav a.is-active {
+  background: var(--brand-soft);
+  color: var(--brand);
+  font-weight: var(--font-weight-6);
+}
+
+.header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2);
+}
+
+.app-main {
+  inline-size: 100%;
+  max-inline-size: var(--layout-max);
+  margin-inline: auto;
+  padding: var(--size-5) var(--size-4) var(--size-8);
+}

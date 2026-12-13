@@ -1,0 +1,14 @@
+.theme-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-pill);
+  padding-inline: var(--size-3);
+  color: var(--text-1);
+}
+
+.theme-icon {
+  font-size: 0.95em;
+  line-height: 1;
+}

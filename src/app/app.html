@@ -1,0 +1,41 @@
+<div class="app-frame">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="app-header">
+    <div class="header-inner">
+      <a class="brand" routerLink="/">
+        <img
+          class="brand-mark"
+          ngSrc="icons/icon.svg"
+          width="30"
+          height="30"
+          priority
+          alt=""
+          aria-hidden="true"
+        />
+        <span class="brand-name">ShURLy</span>
+      </a>
+
+      <nav class="primary-nav" aria-label="Main navigation">
+        <a
+          routerLink="/"
+          routerLinkActive="is-active"
+          [routerLinkActiveOptions]="{ exact: true }"
+        >
+          Library
+        </a>
+        <a routerLink="/tools" routerLinkActive="is-active">Tools &amp; Import</a>
+        <a routerLink="/about" routerLinkActive="is-active">About</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="btn btn-primary btn-sm" routerLink="/" [queryParams]="{ add: 1 }">+ Add</a>
+        <app-theme-toggle />
+      </div>
+    </div>
+  </header>
+
+  <main id="main-content" class="app-main">
+    <router-outlet />
+  </main>
+</div>

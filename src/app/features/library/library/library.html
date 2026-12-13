@@ -1,0 +1,273 @@
+<div class="library-shell">
+  <aside class="sidebar" aria-label="Library navigation">
+    <section class="sidebar-section">
+      <button
+        type="button"
+        class="nav-item"
+        [class.is-active]="!activeCollection() && selectedTags().length === 0"
+        [attr.aria-current]="!activeCollection() && selectedTags().length === 0 ? 'page' : null"
+        (click)="selectAllBookmarks()"
+      >
+        <span>All bookmarks</span>
+        <span class="badge">{{ store.bookmarks().length }}</span>
+      </button>
+    </section>
+
+    <section class="sidebar-section">
+      <div class="section-heading">
+        <h2>Collections</h2>
+        <button
+          type="button"
+          class="btn-ghost btn-sm"
+          aria-label="Create new collection"
+          (click)="openCreateCollection()"
+        >
+          + New
+        </button>
+      </div>
+
+      @if (store.collections().length === 0) {
+        <p class="sidebar-empty">Group tags into named collections to browse and share.</p>
+      } @else {
+        <ul class="collection-list">
+          @for (collection of store.collections(); track collection.id) {
+            <li>
+              <button
+                type="button"
+                class="nav-item"
+                [class.is-active]="selectedCollectionId() === collection.id"
+                [attr.aria-current]="selectedCollectionId() === collection.id ? 'page' : null"
+                (click)="selectCollection(collection.id)"
+              >
+                <span class="collection-nav-name">{{ collection.name }}</span>
+                <span class="badge">{{ store.collectionBookmarkCounts().get(collection.id) ?? 0 }}</span>
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </section>
+
+    <section class="sidebar-section">
+      <div class="section-heading">
+        <h2>Tags</h2>
+        @if (selectedTags().length > 0) {
+          <button type="button" class="btn-ghost btn-sm" (click)="selectedTags.set([])">
+            Reset
+          </button>
+        }
+      </div>
+
+      @if (store.allTags().length === 0) {
+        <p class="sidebar-empty">Tags appear here as you save links.</p>
+      } @else {
+        <div class="tag-cloud" role="list" aria-label="Filter by tag">
+          @for (tag of store.allTags(); track tag.name) {
+            <button
+              type="button"
+              class="chip"
+              [class.is-active]="selectedTagSet().has(tag.name)"
+              [attr.aria-pressed]="selectedTagSet().has(tag.name)"
+              (click)="toggleTagFilter(tag.name)"
+            >
+              <span>#{{ tag.name }}</span>
+              <span class="tag-count">{{ tag.count }}</span>
+            </button>
+          }
+        </div>
+      }
+    </section>
+  </aside>
+
+  <section class="content" aria-label="Bookmarks">
+    @if (statusMessage()) {
+      <p class="status-banner" role="status" aria-live="polite">{{ statusMessage() }}</p>
+    }
+
+    @if (activeCollection(); as collection) {
+      <header class="collection-banner card">
+        <div class="collection-banner-main">
+          <div class="collection-title-row">
+            <h1>{{ collection.name }}</h1>
+            <span
+              class="badge"
+              [class.badge--collab]="collection.shareMode === 'collaborative'"
+              [class.badge--readonly]="collection.shareMode === 'readonly'"
+            >
+              {{ collection.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only' }}
+            </span>
+          </div>
+
+          @if (collection.description) {
+            <p class="collection-description">{{ collection.description }}</p>
+          }
+
+          <div class="collection-tags-row">
+            <span class="rule-label">Includes links with any tag:</span>
+            @for (tag of collection.tags; track tag) {
+              <button
+                type="button"
+                class="chip"
+                [class.is-active]="selectedTagSet().has(tag)"
+                [attr.aria-pressed]="selectedTagSet().has(tag)"
+                (click)="toggleTagFilter(tag)"
+              >
+                #{{ tag }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <div class="collection-banner-actions">
+          <button
+            type="button"
+            class="btn-primary btn-sm"
+            (click)="openAddBookmark(collection.id)"
+          >
+            + Add to collection
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            (click)="openEditCollection(collection)"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="btn-danger btn-sm"
+            (click)="handleDeleteCollection(collection)"
+          >
+            Delete
+          </button>
+        </div>
+      </header>
+    }
+
+    <div class="toolbar">
+      <div class="search-wrap">
+        <label class="sr-only" for="library-search">Search bookmarks</label>
+        <input
+          id="library-search"
+          type="search"
+          placeholder="Search titles, URLs, notes, or #tags..."
+          [value]="searchQuery()"
+          (input)="onSearchInput($event)"
+        />
+      </div>
+
+      <div class="toolbar-meta">
+        <span>
+          {{ filteredBookmarks().length }}
+          {{ filteredBookmarks().length === 1 ? 'bookmark' : 'bookmarks' }}
+        </span>
+        @if (searchQuery() || selectedTags().length > 0) {
+          <button type="button" class="btn-ghost btn-sm" (click)="clearFilters()">
+            Clear filters
+          </button>
+        }
+        <button
+          type="button"
+          class="btn-primary btn-sm"
+          (click)="openAddBookmark(activeCollection()?.id ?? null)"
+        >
+          + Add link
+        </button>
+      </div>
+    </div>
+
+    @if (!store.ready()) {
+      <p class="empty-state card">Loading your local library...</p>
+    } @else if (filteredBookmarks().length === 0) {
+      <div class="empty-state card">
+        @if (store.bookmarks().length === 0) {
+          <h2>Your local bookmark library is empty</h2>
+          <p>
+            Save your first URL, drag the bookmarklet to your browser bar, or import existing
+            browser bookmarks.
+          </p>
+          <div class="empty-actions">
+            <button type="button" class="btn-primary" (click)="openAddBookmark()">
+              Add your first bookmark
+            </button>
+            <a routerLink="/tools" class="btn">Import or set up bookmarklet</a>
+          </div>
+        } @else {
+          <h2>No matching bookmarks</h2>
+          <p>Try clearing your search or tag filters, or add a new link here.</p>
+          <div class="empty-actions">
+            @if (searchQuery() || selectedTags().length > 0) {
+              <button type="button" class="btn-ghost" (click)="clearFilters()">
+                Clear filters
+              </button>
+            }
+            <button
+              type="button"
+              class="btn-primary"
+              (click)="openAddBookmark(activeCollection()?.id ?? null)"
+            >
+              Add bookmark
+            </button>
+          </div>
+        }
+      </div>
+    } @else {
+      <div class="bookmark-list">
+        @for (bookmark of filteredBookmarks(); track bookmark.id) {
+          <app-bookmark-card
+            [bookmark]="bookmark"
+            [deviceId]="store.deviceId()"
+            [activeTags]="selectedTags()"
+            (tagSelected)="toggleTagFilter($event)"
+            (opened)="handleOpenBookmark($event)"
+            (editRequested)="openEditBookmark($event)"
+            (deleteRequested)="handleDeleteBookmark($event)"
+          />
+        }
+      </div>
+    }
+  </section>
+</div>
+
+@if (bookmarkModalOpen()) {
+  <div class="modal-backdrop" role="presentation" (click)="closeModals()">
+    <div
+      class="modal-panel card"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Bookmark editor"
+      (click)="$event.stopPropagation()"
+    >
+      <app-bookmark-editor
+        [heading]="editingBookmark() ? 'Edit bookmark' : 'Add bookmark'"
+        [submitLabel]="editingBookmark() ? 'Save changes' : 'Save bookmark'"
+        [initialDraft]="bookmarkEditorInitialDraft()"
+        [availableTags]="availableTagNames()"
+        [requiredAnyTags]="modalCollection()?.tags ?? []"
+        [collectionName]="modalCollection()?.name ?? ''"
+        (saved)="handleSaveBookmark($event)"
+        (cancelled)="closeModals()"
+      />
+    </div>
+  </div>
+}
+
+@if (collectionModalOpen()) {
+  <div class="modal-backdrop" role="presentation" (click)="closeModals()">
+    <div
+      class="modal-panel card"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Collection editor"
+      (click)="$event.stopPropagation()"
+    >
+      <app-collection-editor
+        [editingCollection]="editingCollection()"
+        [canEditRules]="canEditCollectionRules()"
+        [availableTags]="availableTagNames()"
+        (saved)="handleSaveCollection($event)"
+        (cancelled)="closeModals()"
+      />
+    </div>
+  </div>
+}

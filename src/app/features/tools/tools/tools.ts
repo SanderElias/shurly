@@ -1,0 +1,212 @@
+import { DOCUMENT } from '@angular/common';
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormField, form, submit, validate } from '@angular/forms/signals';
+import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
+import { parseNetscapeBookmarksHtml } from '../../../core/bookmark-importer';
+import { LibraryStore } from '../../../core/library-store';
+import { LibraryBackup } from '../../../core/models/library-backup.model';
+import { PageTitleFetcher } from '../../../core/page-title-fetcher';
+import { SettingsStore, isValidTitleEndpoint } from '../../../core/settings-store';
+
+@Component({
+  imports: [FormField],
+  selector: 'app-tools',
+  styleUrl: './tools.css',
+  templateUrl: './tools.html',
+})
+export class Tools {
+  protected readonly store = inject(LibraryStore);
+  protected readonly settings = inject(SettingsStore);
+  private readonly titleFetcher = inject(PageTitleFetcher);
+  private readonly doc = inject(DOCUMENT);
+  private readonly sanitizer = inject(DomSanitizer);
+
+  protected readonly htmlImportMessage = signal('');
+  protected readonly htmlImportError = signal('');
+  protected readonly backupMessage = signal('');
+  protected readonly backupError = signal('');
+  protected readonly copiedNotice = signal('');
+
+  protected readonly endpointMessage = signal('');
+  protected readonly endpointError = signal('');
+  protected readonly testingEndpoint = signal(false);
+
+  protected readonly endpointModel = signal({
+    url: this.settings.titleEndpointUrl(),
+  });
+
+  protected readonly endpointForm = form(this.endpointModel, (schema) => {
+    validate(schema.url, ({ value }) =>
+      isValidTitleEndpoint(value())
+        ? undefined
+        : {
+            kind: 'invalidUrl',
+            message: 'Enter a valid http(s) URL or a relative path like /api/title',
+          },
+    );
+  });
+
+  protected readonly bookmarkletCode = computed(() => {
+    const base = this.doc.location?.origin || 'https://shurly.app';
+    const target = `${base}/share-target`;
+    return (
+      `javascript:(()=>{const u=encodeURIComponent(location.href);` +
+      `const t=encodeURIComponent(document.title||'');` +
+      `const s=encodeURIComponent((window.getSelection?.()?.toString()||'').slice(0,400));` +
+      `window.open('${target}?url='+u+'&title='+t+'&text='+s,'_blank','noopener');})();`
+    );
+  });
+
+  protected readonly safeBookmarkletHref = computed<SafeUrl>(() =>
+    this.sanitizer.bypassSecurityTrustUrl(this.bookmarkletCode()),
+  );
+
+  protected saveTitleEndpoint(event: Event): void {
+    event.preventDefault();
+    this.endpointMessage.set('');
+    this.endpointError.set('');
+
+    submit(this.endpointForm, async () => {
+      try {
+        const saved = this.settings.setTitleEndpointUrl(this.endpointModel().url);
+        this.endpointModel.set({ url: saved });
+        this.endpointMessage.set(
+          saved ? 'Title lookup endpoint saved.' : 'Title lookup endpoint cleared.',
+        );
+      } catch (err) {
+        this.endpointError.set(err instanceof Error ? err.message : 'Invalid endpoint URL.');
+      }
+    });
+  }
+
+  protected useBuiltInEndpoint(): void {
+    const saved = this.settings.setTitleEndpointUrl('/api/title');
+    this.endpointModel.set({ url: saved });
+    this.endpointError.set('');
+    this.endpointMessage.set('Enabled same-origin /api/title endpoint.');
+  }
+
+  protected clearTitleEndpoint(): void {
+    this.settings.clearTitleEndpointUrl();
+    this.endpointModel.set({ url: '' });
+    this.endpointError.set('');
+    this.endpointMessage.set('Title lookup endpoint cleared.');
+  }
+
+  protected async testTitleEndpoint(): Promise<void> {
+    this.endpointMessage.set('');
+    this.endpointError.set('');
+
+    const raw = this.endpointModel().url.trim();
+    if (!raw) {
+      this.endpointError.set('Enter an endpoint URL first.');
+      return;
+    }
+
+    this.testingEndpoint.set(true);
+    try {
+      const title = await this.titleFetcher.testEndpoint(raw);
+      if (title) {
+        this.endpointMessage.set(`Success! Resolved example.com as "${title}".`);
+      } else {
+        this.endpointError.set(
+          'Endpoint did not return a title (check CORS headers and that the service is running).',
+        );
+      }
+    } finally {
+      this.testingEndpoint.set(false);
+    }
+  }
+
+  protected async copyBookmarklet(): Promise<void> {
+    await this.copyToClipboard(this.bookmarkletCode(), 'Bookmarklet code copied.');
+  }
+
+  protected async copyDeviceId(): Promise<void> {
+    await this.copyToClipboard(this.store.deviceId(), 'Device ID copied.');
+  }
+
+  protected async onHtmlFileSelected(event: Event): Promise<void> {
+    this.htmlImportMessage.set('');
+    this.htmlImportError.set('');
+
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) {
+      return;
+    }
+
+    try {
+      const content = await file.text();
+      const drafts = parseNetscapeBookmarksHtml(content);
+      if (drafts.length === 0) {
+        this.htmlImportError.set('No valid http(s) bookmarks were found in that HTML file.');
+        return;
+      }
+
+      const result = await this.store.importBookmarkDrafts(drafts);
+      this.htmlImportMessage.set(
+        `Imported ${result.added} ${result.added === 1 ? 'bookmark' : 'bookmarks'}` +
+          (result.skipped > 0 ? ` (${result.skipped} already saved or skipped).` : '.'),
+      );
+    } catch {
+      this.htmlImportError.set('Could not read that bookmarks file.');
+    } finally {
+      input.value = '';
+    }
+  }
+
+  protected exportJsonBackup(): void {
+    this.backupMessage.set('');
+    this.backupError.set('');
+
+    const backup = this.store.exportBackup();
+    const json = JSON.stringify(backup, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+
+    const anchor = this.doc.createElement('a');
+    const dateStamp = new Date(backup.exportedAt).toISOString().slice(0, 10);
+    anchor.href = url;
+    anchor.download = `shurly-backup-${dateStamp}.json`;
+    anchor.click();
+
+    URL.revokeObjectURL(url);
+    this.backupMessage.set('Downloaded local JSON backup.');
+  }
+
+  protected async onBackupFileSelected(event: Event): Promise<void> {
+    this.backupMessage.set('');
+    this.backupError.set('');
+
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) {
+      return;
+    }
+
+    try {
+      const raw = await file.text();
+      const parsed = JSON.parse(raw) as LibraryBackup;
+      const result = await this.store.importBackup(parsed);
+      this.backupMessage.set(
+        `Merged ${result.bookmarksMerged} bookmarks and ${result.collectionsMerged} collections.`,
+      );
+    } catch (err) {
+      this.backupError.set(
+        err instanceof Error ? err.message : 'Invalid ShURLy JSON backup file.',
+      );
+    } finally {
+      input.value = '';
+    }
+  }
+
+  private async copyToClipboard(text: string, message: string): Promise<void> {
+    try {
+      await globalThis.navigator?.clipboard?.writeText(text);
+      this.copiedNotice.set(message);
+    } catch {
+      this.copiedNotice.set('Copy failed — select and copy manually.');
+    }
+  }
+}

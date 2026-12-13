@@ -1,0 +1,10 @@
+<button
+  type="button"
+  class="theme-btn btn-ghost btn-sm"
+  [attr.aria-label]="ariaLabel()"
+  [title]="ariaLabel()"
+  (click)="cycleTheme()"
+>
+  <span class="theme-icon" aria-hidden="true">{{ icon() }}</span>
+  <span class="theme-label">{{ label() }}</span>
+</button>

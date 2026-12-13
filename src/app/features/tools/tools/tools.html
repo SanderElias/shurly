@@ -1,0 +1,149 @@
+<div class="tools-page">
+  <header class="page-header">
+    <h1>Tools, Import &amp; Backup</h1>
+    <p>Everything runs locally in your browser. Your data stays on your device.</p>
+  </header>
+
+  @if (copiedNotice()) {
+    <p class="notice-banner" role="status" aria-live="polite">{{ copiedNotice() }}</p>
+  }
+
+  <div class="tools-grid">
+    <section class="card tool-card">
+      <h2>Bookmarklet</h2>
+      <p>
+        Drag this button to your browser bookmarks bar. Click it on any website to save the current
+        URL and page title directly into ShURLy.
+      </p>
+      <div class="tool-actions">
+        <a class="btn btn-primary" [href]="safeBookmarkletHref()">+ Save to ShURLy</a>
+        <button type="button" class="btn-ghost" (click)="copyBookmarklet()">Copy code</button>
+      </div>
+    </section>
+
+    <section class="card tool-card">
+      <h2>Title Lookup Endpoint (Optional)</h2>
+      <p>
+        Browsers block direct cross-origin HTML reads on most websites. Point ShURLy to your own
+        lightweight title endpoint (<code>GET ?url=...</code> returning
+        <code>&#123;"title": "..."&#125;</code>) to auto-fill titles for any URL.
+      </p>
+      <form class="endpoint-form" (submit)="saveTitleEndpoint($event)" novalidate>
+        <div class="field-group">
+          <label for="title-endpoint-input">Endpoint URL</label>
+          <input
+            id="title-endpoint-input"
+            type="text"
+            placeholder="/api/title or http://localhost:8787/title"
+            [formField]="endpointForm.url"
+          />
+          <p class="field-hint">
+            Leave blank for browser-only mode. Supports <code>/api/title</code>,
+            <code>?url=...</code>, or a <code>&#123;url&#125;</code> placeholder.
+          </p>
+          @if (endpointForm.url().touched() && endpointForm.url().errors().length > 0) {
+            <p class="field-error" role="alert">{{ endpointForm.url().errors()[0].message }}</p>
+          }
+        </div>
+        <div class="tool-actions">
+          <button type="submit" class="btn-primary btn-sm">Save</button>
+          <button type="button" class="btn-ghost btn-sm" (click)="useBuiltInEndpoint()">
+            Use /api/title
+          </button>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            [disabled]="testingEndpoint() || !endpointModel().url.trim()"
+            (click)="testTitleEndpoint()"
+          >
+            {{ testingEndpoint() ? 'Testing...' : 'Test' }}
+          </button>
+          @if (settings.titleEndpointUrl()) {
+            <button type="button" class="btn-ghost btn-sm" (click)="clearTitleEndpoint()">
+              Clear
+            </button>
+          }
+        </div>
+      </form>
+      @if (endpointMessage()) {
+        <p class="status-ok" role="status">{{ endpointMessage() }}</p>
+      }
+      @if (endpointError()) {
+        <p class="field-error" role="alert">{{ endpointError() }}</p>
+      }
+    </section>
+
+    <section class="card tool-card">
+      <h2>Import Browser Bookmarks</h2>
+      <p>
+        Export your bookmarks as HTML from Chrome, Firefox, Edge, or Safari, then upload the file
+        here. Folder names automatically become tags.
+      </p>
+      <div class="field-group">
+        <label for="html-import-input">Select exported bookmarks HTML file</label>
+        <input
+          id="html-import-input"
+          type="file"
+          accept=".html,.htm,text/html"
+          (change)="onHtmlFileSelected($event)"
+        />
+      </div>
+      @if (htmlImportMessage()) {
+        <p class="status-ok" role="status">{{ htmlImportMessage() }}</p>
+      }
+      @if (htmlImportError()) {
+        <p class="field-error" role="alert">{{ htmlImportError() }}</p>
+      }
+    </section>
+
+    <section class="card tool-card">
+      <h2>JSON Backup &amp; Merge</h2>
+      <p>
+        Download a complete snapshot of your bookmarks, collections, and usage counters, or merge a
+        previous backup back into this device.
+      </p>
+      <div class="tool-actions">
+        <button type="button" class="btn-primary" (click)="exportJsonBackup()">
+          Download JSON backup
+        </button>
+      </div>
+      <div class="field-group">
+        <label for="json-import-input">Restore or merge from a ShURLy JSON backup</label>
+        <input
+          id="json-import-input"
+          type="file"
+          accept=".json,application/json"
+          (change)="onBackupFileSelected($event)"
+        />
+      </div>
+      @if (backupMessage()) {
+        <p class="status-ok" role="status">{{ backupMessage() }}</p>
+      }
+      @if (backupError()) {
+        <p class="field-error" role="alert">{{ backupError() }}</p>
+      }
+    </section>
+
+    <section class="card tool-card">
+      <h2>Android Share Sheet &amp; Device</h2>
+      <p>
+        Install ShURLy as an app (PWA) on Android from your browser menu to make it appear directly
+        in Android's native <strong>Share</strong> sheet.
+      </p>
+      <div class="device-box">
+        <span class="device-label">This device ID (used for usage counters &amp; P2P sync)</span>
+        <div class="device-row">
+          <code>{{ store.deviceId() || 'Initializing...' }}</code>
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            [disabled]="!store.deviceId()"
+            (click)="copyDeviceId()"
+          >
+            Copy
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>

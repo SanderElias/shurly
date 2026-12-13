@@ -1,0 +1,88 @@
+.bookmark-card {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--size-3);
+  align-items: start;
+  padding: var(--size-3) var(--size-4);
+  transition: border-color 140ms var(--ease-2);
+}
+
+.bookmark-card:hover {
+  border-color: var(--border-strong);
+}
+
+.card-main {
+  display: grid;
+  gap: var(--size-2);
+  min-inline-size: 0;
+}
+
+.card-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--size-1) var(--size-2);
+}
+
+.bookmark-title {
+  font-size: var(--font-size-2);
+  font-weight: var(--font-weight-6);
+  color: var(--text-1);
+  text-decoration: none;
+  word-break: break-word;
+}
+
+.bookmark-title:hover {
+  color: var(--brand);
+  text-decoration: underline;
+}
+
+.bookmark-host {
+  font-size: var(--font-size-0);
+  color: var(--text-2);
+}
+
+.bookmark-description {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-size-1);
+  line-height: var(--font-lineheight-3);
+  white-space: pre-line;
+}
+
+.card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-1);
+}
+
+.meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--size-2);
+  font-size: var(--font-size-0);
+  color: var(--text-2);
+}
+
+.card-actions {
+  display: flex;
+  gap: var(--size-1);
+}
+
+@media (max-width: 600px) {
+  .bookmark-card {
+    grid-template-columns: 1fr;
+  }
+
+  .card-actions {
+    justify-content: flex-end;
+  }
+}

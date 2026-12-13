@@ -1,0 +1,78 @@
+<article class="about-page">
+  <header class="hero card">
+    <span class="badge badge--brand">Philosophy &amp; Prior Art</span>
+    <h1>Why ShURLy is built like this</h1>
+    <p class="lead">
+      Bookmarking on the web has a long, inspiring history—from early social taggers like
+      <strong>del.icio.us</strong> to minimalist archives and modern collaborative boards. ShURLy
+      takes the best ideas from that lineage and builds them to live directly in your browser, under
+      your control.
+    </p>
+    <div class="hero-actions">
+      <a routerLink="/" class="btn btn-primary btn-sm">Open Library</a>
+      <a routerLink="/tools" class="btn btn-ghost btn-sm">Tools &amp; Import</a>
+    </div>
+  </header>
+
+  <section class="section" aria-labelledby="prior-art-heading">
+    <div class="section-intro">
+      <h2 id="prior-art-heading">What came before</h2>
+      <p>
+        Every generation of bookmarking tools solved part of the puzzle—and revealed a tradeoff we
+        wanted to rethink.
+      </p>
+    </div>
+
+    <div class="prior-grid">
+      @for (item of priorArt; track item.name) {
+        <section class="card prior-card">
+          <div class="prior-header">
+            <h3>{{ item.name }}</h3>
+            <span class="badge">{{ item.era }}</span>
+          </div>
+          <p>{{ item.lesson }}</p>
+          <p class="takeaway">{{ item.takeaway }}</p>
+        </section>
+      }
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="why-heading">
+    <div class="section-intro">
+      <h2 id="why-heading">Design choices behind ShURLy</h2>
+      <p>
+        Instead of building yet another hosted SaaS database for URLs, ShURLy flips the model so
+        your browser is the primary home of your links.
+      </p>
+    </div>
+
+    <div class="principles-grid">
+      @for (principle of principles; track principle.title) {
+        <section class="card principle-card">
+          <h3>{{ principle.title }}</h3>
+          <p>{{ principle.summary }}</p>
+        </section>
+      }
+    </div>
+  </section>
+
+  <section class="card roadmap-card" aria-labelledby="roadmap-heading">
+    <h2 id="roadmap-heading">Built in deliberate layers</h2>
+    <ol class="roadmap-list">
+      <li>
+        <strong>Local-first foundation (Live):</strong> IndexedDB + in-memory Angular Signals,
+        tags, named Collections, bookmarklet, browser HTML import, JSON backup/merge, optional
+        self-hosted title lookup, and Android PWA Share Target.
+      </li>
+      <li>
+        <strong>Peer-to-peer sync &amp; shared collections (Next):</strong> Native WebRTC sync with
+        pluggable signaling—starting zero-server (manual/QR pairing), then adding automatic
+        encrypted relay discovery for multi-device sync and collaborative collections.
+      </li>
+      <li>
+        <strong>Ecosystem extras (Later):</strong> Per-device usage insights (used by me vs. used
+        by others), optional cloud file backups, and a companion browser extension.
+      </li>
+    </ol>
+  </section>
+</article>

@@ -1,0 +1,16 @@
+<section class="share-page">
+  <div class="share-panel card">
+    <app-bookmark-editor
+      heading="Save shared link"
+      submitLabel="Save to library"
+      [initialDraft]="initialDraft()"
+      [availableTags]="availableTagNames()"
+      (saved)="handleSave($event)"
+      (cancelled)="handleCancel()"
+    />
+  </div>
+
+  <p class="back-link">
+    <a routerLink="/">Back to library</a>
+  </p>
+</section>

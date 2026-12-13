@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>ShURLy (Maskable)</title>
+  <rect width="512" height="512" fill="#0f191e" />
+  <!-- Scaled cleanly inside the 80% Android circular maskable safe zone (r <= 198px) -->
+  <g transform="translate(256 256) scale(0.81) translate(-256 -253)">
+    <path
+      d="M180 63 H373 Q409 63 409 99 V417 Q409 452 378 435 L265 365 Q256 360 247 365 L134 435 Q103 452 103 417 V140 Q103 125 113 115 L155 73 Q165 63 180 63 Z"
+      fill="none"
+      stroke="#f8fafc"
+      stroke-width="14"
+      stroke-linejoin="round"
+    />
+    <path
+      d="M182 84 H228 Q248 84 248 104 V198 Q248 218 228 218 H144 Q124 218 124 198 V142 Q124 130 132 122 L162 92 Q170 84 182 84 Z"
+      fill="#f8fafc"
+    />
+    <rect x="264" y="84" width="124" height="134" rx="20" fill="#12b886" />
+    <path
+      d="M144 234 H228 Q248 234 248 254 V326 Q248 340 236 347 L140 399 Q124 408 124 390 V254 Q124 234 144 234 Z"
+      fill="#384d5e"
+    />
+    <path
+      d="M284 234 H368 Q388 234 388 254 V390 Q388 408 372 399 L276 347 Q264 340 264 326 V254 Q264 234 284 234 Z"
+      fill="#339af0"
+    />
+    <g transform="translate(256 226) rotate(-45)">
+      <rect x="-86" y="-41" width="172" height="82" rx="41" fill="#0f191e" />
+      <rect
+        x="-67"
+        y="-23"
+        width="61"
+        height="46"
+        rx="23"
+        fill="none"
+        stroke="#f8fafc"
+        stroke-width="17"
+      />
+      <rect
+        x="6"
+        y="-23"
+        width="61"
+        height="46"
+        rx="23"
+        fill="none"
+        stroke="#63e6be"
+        stroke-width="17"
+      />
+      <line
+        x1="-18"
+        y1="0"
+        x2="18"
+        y2="0"
+        stroke="#f8fafc"
+        stroke-width="17"
+        stroke-linecap="round"
+      />
+    </g>
+  </g>
+</svg>

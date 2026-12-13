@@ -1,0 +1,96 @@
+<form class="editor-form" (submit)="onSubmit($event)" novalidate>
+  <header class="editor-header">
+    <h2>{{ heading() }}</h2>
+    <button
+      type="button"
+      class="btn-ghost btn-sm"
+      aria-label="Close collection editor"
+      (click)="cancelled.emit()"
+    >
+      ✕
+    </button>
+  </header>
+
+  <div class="field-group">
+    <label for="col-name">Collection name *</label>
+    <input
+      id="col-name"
+      type="text"
+      placeholder="e.g. Frontend Gems"
+      [formField]="collectionForm.name"
+    />
+    @if (collectionForm.name().touched() && collectionForm.name().errors().length > 0) {
+      <p class="field-error" role="alert">{{ collectionForm.name().errors()[0].message }}</p>
+    }
+  </div>
+
+  <div class="field-group">
+    <label for="col-description">Description</label>
+    <textarea
+      id="col-description"
+      rows="2"
+      placeholder="What is this group of tags about?"
+      [formField]="collectionForm.description"
+    ></textarea>
+  </div>
+
+  <div class="field-group">
+    <label for="col-tags">Tags included in this collection *</label>
+    <input
+      id="col-tags"
+      type="text"
+      placeholder="angular, open-props, web"
+      [formField]="collectionForm.tagsText"
+    />
+    <p class="field-hint">
+      Matches every bookmark that has <strong>at least one</strong> of these tags.
+      @if (!canEditRules()) {
+        Only the collection creator can modify its tags.
+      }
+    </p>
+    @if (collectionForm.tagsText().touched() && collectionForm.tagsText().errors().length > 0) {
+      <p class="field-error" role="alert">{{ collectionForm.tagsText().errors()[0].message }}</p>
+    }
+
+    @if (canEditRules() && availableTags().length > 0) {
+      <div class="tag-picker" aria-label="Existing tags">
+        @for (tag of availableTags(); track tag) {
+          <button
+            type="button"
+            class="chip"
+            [class.is-active]="currentTagSet().has(tag)"
+            [attr.aria-pressed]="currentTagSet().has(tag)"
+            (click)="toggleTag(tag)"
+          >
+            #{{ tag }}
+          </button>
+        }
+      </div>
+    }
+  </div>
+
+  <fieldset class="share-mode-fieldset">
+    <legend>Sharing mode (ready for P2P sync)</legend>
+    <label class="radio-option">
+      <input type="radio" value="readonly" [formField]="collectionForm.shareMode" />
+      <span>
+        <strong>Read-only</strong>
+        <small>Others can browse and sync bookmarks in this collection.</small>
+      </span>
+    </label>
+    <label class="radio-option">
+      <input type="radio" value="collaborative" [formField]="collectionForm.shareMode" />
+      <span>
+        <strong>Collaborative</strong>
+        <small>Others can also add bookmarks carrying any of this collection's tags.</small>
+      </span>
+    </label>
+  </fieldset>
+
+  <footer class="editor-actions">
+    <button type="button" class="btn-ghost" (click)="cancelled.emit()">Cancel</button>
+    <button type="submit" class="btn-primary">
+      {{ editingCollection() ? 'Save changes' : 'Create collection' }}
+    </button>
+  </footer>
+</form>

@@ -1,0 +1,15 @@
+.share-page {
+  display: grid;
+  justify-items: center;
+  gap: var(--size-4);
+  padding-block: var(--size-4);
+}
+
+.share-panel {
+  inline-size: min(36rem, 100%);
+}
+
+.back-link {
+  margin: 0;
+  font-size: var(--font-size-0);
+}

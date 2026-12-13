@@ -1,0 +1,67 @@
+<article class="bookmark-card card">
+  <div class="card-main">
+    <div class="card-header">
+      <a
+        class="bookmark-title"
+        [href]="bookmark().url"
+        target="_blank"
+        rel="noopener noreferrer"
+        (click)="onOpenLink()"
+      >
+        {{ bookmark().title }}
+      </a>
+      <span class="bookmark-host">{{ hostname() }}</span>
+    </div>
+
+    @if (bookmark().description) {
+      <p class="bookmark-description">{{ bookmark().description }}</p>
+    }
+
+    <div class="card-footer">
+      <div class="tag-list" role="list" aria-label="Bookmark tags">
+        @for (tag of bookmark().tags; track tag) {
+          <button
+            type="button"
+            class="chip"
+            [class.is-active]="activeTagSet().has(tag)"
+            [attr.aria-pressed]="activeTagSet().has(tag)"
+            (click)="tagSelected.emit(tag)"
+          >
+            #{{ tag }}
+          </button>
+        }
+      </div>
+
+      <div class="meta">
+        <span>{{ formattedDate() }}</span>
+        @if (usage().total > 0) {
+          <span
+            class="badge"
+            [title]="'Opened ' + usage().byMe + ' times by you, ' + usage().byOthers + ' by others'"
+          >
+            {{ usage().total }} {{ usage().total === 1 ? 'visit' : 'visits' }}
+          </span>
+        }
+      </div>
+    </div>
+  </div>
+
+  <div class="card-actions">
+    <button
+      type="button"
+      class="btn-ghost btn-sm"
+      [attr.aria-label]="'Edit ' + bookmark().title"
+      (click)="editRequested.emit(bookmark())"
+    >
+      Edit
+    </button>
+    <button
+      type="button"
+      class="btn-danger btn-sm"
+      [attr.aria-label]="'Delete ' + bookmark().title"
+      (click)="deleteRequested.emit(bookmark())"
+    >
+      Delete
+    </button>
+  </div>
+</article>

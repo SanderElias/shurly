@@ -1,0 +1,53 @@
+.editor-form {
+  display: grid;
+  gap: var(--size-4);
+}
+
+.editor-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.editor-header h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.notes-input {
+  min-block-size: 9.5rem;
+  resize: vertical;
+  line-height: var(--font-lineheight-3);
+}
+
+.collection-notice {
+  margin: 0;
+  padding: var(--size-2) var(--size-3);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+  color: var(--text-1);
+  font-size: var(--font-size-0);
+}
+
+.tag-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-1);
+  margin-block-start: var(--size-1);
+}
+
+.editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--size-2);
+  padding-block-start: var(--size-2);
+  border-top: 1px solid var(--border-subtle);
+}
