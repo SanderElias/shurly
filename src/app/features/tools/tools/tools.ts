@@ -47,7 +47,7 @@ export class Tools {
   });
 
   protected readonly bookmarkletCode = computed(() => {
-    const base = this.doc.location?.origin || 'https://shurly.app';
+    const base = this.doc.location?.origin || 'https://shurly.selias.dev';
     const target = `${base}/share-target`;
     return (
       `javascript:(()=>{const u=encodeURIComponent(location.href);` +
