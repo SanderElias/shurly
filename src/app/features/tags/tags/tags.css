@@ -1,5 +1,4 @@
 .tags-page,
-.page-header,
 .tag-list-grid,
 .tag-main {
   display: grid;
@@ -7,10 +6,6 @@
 
 .tags-page {
   gap: var(--size-5);
-}
-
-.page-header {
-  gap: var(--size-2);
 }
 
 .header-row,
@@ -23,16 +18,6 @@
   gap: var(--size-3);
 }
 
-.page-header h1 {
-  margin: 0;
-  font-size: var(--font-size-5);
-}
-
-.page-header p {
-  margin: var(--size-1) 0 0;
-  color: var(--text-2);
-}
-
 .header-actions,
 .tag-title-row,
 .tag-actions,
@@ -41,19 +26,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--size-2);
-}
-
-.search-wrap {
-  flex: 1 1 16rem;
-}
-
-.search-wrap input {
-  inline-size: 100%;
-  padding: var(--size-2) var(--size-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  font: inherit;
-  color: var(--text-1);
 }
 
 .toolbar-count {
@@ -108,19 +80,19 @@
   color: var(--text-2);
 }
 
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: grid;
-  place-items: center;
-  padding: var(--size-4);
-  background: oklch(12% 0.02 220 / 55%);
-  backdrop-filter: blur(4px);
-}
+@media (max-width: 640px) {
+  .page-header h1 {
+    font-size: var(--font-size-4);
+  }
 
-.modal-panel {
-  inline-size: min(32rem, 100%);
-  max-block-size: min(90dvh, 42rem);
-  overflow: auto;
+  .tag-row {
+    gap: var(--size-2);
+  }
+
+  .tag-actions {
+    inline-size: 100%;
+    justify-content: flex-end;
+    padding-block-start: var(--size-2);
+    border-top: 1px solid var(--border-subtle);
+  }
 }

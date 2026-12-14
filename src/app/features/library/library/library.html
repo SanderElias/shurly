@@ -1,5 +1,16 @@
 <div class="library-shell">
-  <aside class="sidebar" aria-label="Library navigation">
+  <aside
+    id="library-filters-panel"
+    class="sidebar"
+    [class.is-mobile-open]="mobileFiltersOpen()"
+    aria-label="Library navigation"
+  >
+    <div class="mobile-drawer-header">
+      <strong>Filters &amp; tags</strong>
+      <button type="button" class="btn-ghost btn-sm" (click)="mobileFiltersOpen.set(false)">
+        Done
+      </button>
+    </div>
     <section class="sidebar-section">
       <button
         type="button"
@@ -186,12 +197,55 @@
         }
         <button
           type="button"
-          class="btn-primary btn-sm"
+          class="btn-ghost btn-sm mobile-filter-toggle"
+          [class.is-active]="mobileFiltersOpen() || activeFilterCount() > 0"
+          [attr.aria-expanded]="mobileFiltersOpen()"
+          aria-controls="library-filters-panel"
+          (click)="toggleMobileFilters()"
+        >
+          <span>Filters</span>
+          @if (activeFilterCount() > 0) {
+            <span class="badge badge--brand">{{ activeFilterCount() }}</span>
+          }
+        </button>
+        <button
+          type="button"
+          class="btn-primary btn-sm desktop-add-btn"
           (click)="openAddBookmark(activeCollection()?.id ?? null)"
         >
           + Add link
         </button>
       </div>
+    </div>
+
+    <div class="mobile-collection-strip" aria-label="Quick collections">
+      <button
+        type="button"
+        class="chip"
+        [class.is-active]="!activeCollection() && selectedTagIds().length === 0"
+        (click)="selectAllBookmarks()"
+      >
+        <span>All</span>
+        <span class="tag-count">{{ store.bookmarks().length }}</span>
+      </button>
+      @for (collection of store.collections(); track collection.id) {
+        <button
+          type="button"
+          class="chip chip--collection"
+          [class.is-active]="selectedCollectionId() === collection.id"
+          (click)="selectCollection(collection.id)"
+        >
+          <span>{{ collection.label }}</span>
+          <span class="tag-count">{{ store.tagBookmarkCounts().get(collection.id) ?? 0 }}</span>
+        </button>
+      }
+      <button
+        type="button"
+        class="chip"
+        (click)="openCreateCollection()"
+      >
+        + New collection
+      </button>
     </div>
 
     @if (!store.ready()) {

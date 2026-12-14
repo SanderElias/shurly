@@ -25,9 +25,18 @@
   position: sticky;
   inset-block-start: 0;
   z-index: var(--layer-3);
-  background: color-mix(in oklab, var(--surface-1) 88%, transparent);
-  backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border-subtle);
+}
+
+/* Keep backdrop-filter on ::before so it never creates a containing block
+   that traps the fixed mobile bottom tab bar inside the header. */
+.app-header::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in oklab, var(--surface-1) 90%, transparent);
+  backdrop-filter: blur(10px);
 }
 
 .header-inner {
@@ -38,7 +47,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--size-3);
-  flex-wrap: wrap;
 }
 
 .brand {
@@ -50,6 +58,7 @@
   font-weight: var(--font-weight-7);
   font-size: var(--font-size-3);
   letter-spacing: -0.02em;
+  flex-shrink: 0;
 }
 
 .brand-mark {
@@ -64,14 +73,20 @@
   display: inline-flex;
   align-items: center;
   gap: var(--size-1);
+  min-inline-size: 0;
 }
 
 .primary-nav a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--size-1);
   padding: var(--size-1) var(--size-3);
   border-radius: var(--radius-control);
   color: var(--text-2);
   text-decoration: none;
   font-weight: var(--font-weight-5);
+  white-space: nowrap;
   transition:
     background-color 140ms var(--ease-2),
     color 140ms var(--ease-2);
@@ -88,10 +103,23 @@
   font-weight: var(--font-weight-6);
 }
 
+.nav-icon {
+  display: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex-shrink: 0;
+}
+
 .header-actions {
   display: inline-flex;
   align-items: center;
   gap: var(--size-2);
+  flex-shrink: 0;
 }
 
 .app-main {
@@ -99,4 +127,71 @@
   max-inline-size: var(--layout-max);
   margin-inline: auto;
   padding: var(--size-5) var(--size-4) var(--size-8);
+  min-inline-size: 0;
+}
+
+/* Compact intermediate tablet width so desktop nav never wraps awkwardly */
+@media (max-width: 900px) {
+  .nav-label-ext {
+    display: none;
+  }
+
+  .primary-nav a {
+    padding-inline: var(--size-2);
+  }
+}
+
+/* Mobile-first ergonomic shell: slim sticky top bar + thumb-friendly bottom tab bar */
+@media (max-width: 720px) {
+  .header-inner {
+    padding: var(--size-2) var(--size-3);
+    gap: var(--size-2);
+  }
+
+  .brand {
+    font-size: var(--font-size-2);
+  }
+
+  .brand-mark {
+    inline-size: 1.65rem;
+    block-size: 1.65rem;
+  }
+
+  .primary-nav {
+    position: fixed;
+    inset-block-end: 0;
+    inset-inline: 0;
+    z-index: var(--layer-3);
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    padding: var(--size-1) var(--size-1) calc(var(--size-1) + env(safe-area-inset-bottom, 0px));
+    background: color-mix(in oklab, var(--surface-1) 94%, transparent);
+    backdrop-filter: blur(12px);
+    border-top: 1px solid var(--border-subtle);
+    box-shadow: 0 -2px 12px color-mix(in oklab, var(--gray-12) 8%, transparent);
+  }
+
+  .primary-nav a {
+    flex-direction: column;
+    gap: 0.2rem;
+    min-block-size: 3rem;
+    padding: var(--size-1) 0.2rem;
+    border-radius: var(--radius-2);
+    font-size: 0.72rem;
+    line-height: 1.1;
+  }
+
+  .primary-nav a.is-active {
+    background: var(--brand-soft);
+    color: var(--brand);
+  }
+
+  .nav-icon {
+    display: block;
+  }
+
+  .app-main {
+    padding: var(--size-3) var(--size-3) calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  }
 }

@@ -7,9 +7,23 @@
 
 .share-panel {
   inline-size: min(36rem, 100%);
+  max-inline-size: 100%;
 }
 
 .back-link {
   margin: 0;
   font-size: var(--font-size-0);
+}
+
+@media (max-width: 720px) {
+  .share-panel {
+    --editor-sticky-bottom: calc(3.65rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+@media (max-width: 640px) {
+  .share-page {
+    padding-block: var(--size-1) var(--size-3);
+    gap: var(--size-3);
+  }
 }

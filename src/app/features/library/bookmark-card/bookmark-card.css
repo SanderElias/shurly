@@ -80,9 +80,17 @@
 @media (max-width: 600px) {
   .bookmark-card {
     grid-template-columns: 1fr;
+    padding: var(--size-3);
+  }
+
+  .tag-list {
+    gap: var(--size-2);
   }
 
   .card-actions {
     justify-content: flex-end;
+    gap: var(--size-2);
+    padding-block-start: var(--size-2);
+    border-top: 1px solid var(--border-subtle);
   }
 }

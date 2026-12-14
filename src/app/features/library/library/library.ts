@@ -28,6 +28,7 @@ export class Library {
   protected readonly selectedCollectionId = signal<string | null>(null);
   protected readonly selectedTagIds = signal<string[]>([]);
   protected readonly statusMessage = signal('');
+  protected readonly mobileFiltersOpen = signal(false);
 
   protected readonly bookmarkModalOpen = signal(false);
   protected readonly editingBookmark = signal<Bookmark | null>(null);
@@ -62,6 +63,10 @@ export class Library {
   );
 
   protected readonly selectedTagIdSet = computed(() => new Set(this.selectedTagIds()));
+
+  protected readonly activeFilterCount = computed(
+    () => (this.activeCollection() ? 1 : 0) + this.selectedTagIds().length,
+  );
 
   protected readonly activeFilterTagIds = computed(() => {
     const ids = [...this.selectedTagIds()];
@@ -146,11 +151,17 @@ export class Library {
   protected selectAllBookmarks(): void {
     this.selectedCollectionId.set(null);
     this.selectedTagIds.set([]);
+    this.mobileFiltersOpen.set(false);
   }
 
   protected selectCollection(collectionId: string): void {
     this.selectedCollectionId.set(collectionId);
     this.selectedTagIds.set([]);
+    this.mobileFiltersOpen.set(false);
+  }
+
+  protected toggleMobileFilters(): void {
+    this.mobileFiltersOpen.update((open) => !open);
   }
 
   protected toggleTagFilter(tagId: string): void {

@@ -99,10 +99,24 @@
 
     <section class="card tool-card">
       <h2>Bookmarklet &amp; Protocol Handler</h2>
-      <p>
-        Drag this button to your browser bookmarks bar to save the current page directly into
-        ShURLy.
-      </p>
+      @if (pwaInstall.isAndroid()) {
+        <p>
+          On Android, install ShURLy above to save links directly from the native
+          <strong>Share</strong> sheet. On desktop browsers, drag this bookmarklet to your bookmarks
+          bar:
+        </p>
+      } @else if (pwaInstall.isIos()) {
+        <p>
+          On iOS, you can create an Apple Shortcut opening
+          <code>/share-target?url=...</code>, or copy the bookmarklet code below. On desktop
+          browsers, drag this button to your bookmarks bar:
+        </p>
+      } @else {
+        <p>
+          Drag this button to your browser bookmarks bar to save the current page directly into
+          ShURLy.
+        </p>
+      }
       <div class="tool-actions">
         <a class="btn btn-primary" [href]="safeBookmarkletHref()">+ Save to ShURLy</a>
         <button type="button" class="btn-ghost" (click)="copyBookmarklet()">Copy code</button>

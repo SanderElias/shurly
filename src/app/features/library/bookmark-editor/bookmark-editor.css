@@ -51,3 +51,30 @@
   padding-block-start: var(--size-2);
   border-top: 1px solid var(--border-subtle);
 }
+
+@media (max-width: 640px) {
+  .editor-form {
+    gap: var(--size-3);
+  }
+
+  .notes-input {
+    min-block-size: 4.75rem;
+  }
+
+  .tag-picker {
+    gap: var(--size-2);
+  }
+
+  .editor-actions {
+    position: sticky;
+    inset-block-end: var(--editor-sticky-bottom, 0px);
+    background: var(--surface-elevated);
+    padding-block: var(--size-3);
+    margin-block-end: calc(var(--size-3) * -1);
+  }
+
+  .editor-actions button[type='submit'] {
+    flex: 1 1 auto;
+    min-block-size: 2.75rem;
+  }
+}
