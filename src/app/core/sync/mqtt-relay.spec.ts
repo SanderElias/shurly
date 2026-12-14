@@ -109,4 +109,70 @@ describe('mqtt-relay', () => {
     conn.close();
     expect(sentFrames[3][0]).toBe(0xe0);
   });
+
+  it('automatically reconnects and re-subscribes if the broker closes the socket mid-session', async () => {
+    interface FakeSocket {
+      readyState: number;
+      binaryType: string;
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: ArrayBuffer }) => void) | null;
+      onerror: (() => void) | null;
+      onclose: (() => void) | null;
+      send: (data: Uint8Array) => void;
+      close: () => void;
+    }
+
+    const sockets: FakeSocket[] = [];
+    const adapter = new MqttRelayAdapter(() => {
+      const sock: FakeSocket = {
+        readyState: 1,
+        binaryType: 'arraybuffer',
+        onopen: null,
+        onmessage: null,
+        onerror: null,
+        onclose: null,
+        send: (data: Uint8Array) => {
+          if (data[0] === 0x10) {
+            sock.onmessage?.({ data: new Uint8Array([0x20, 0x02, 0x00, 0x00]).buffer });
+          } else if (data[0] === 0x82) {
+            sock.onmessage?.({ data: new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x00]).buffer });
+          }
+        },
+        close: () => {
+          sock.readyState = 3;
+        },
+      };
+      sockets.push(sock);
+      queueMicrotask(() => sock.onopen?.());
+      return sock as unknown as WebSocket;
+    }, 10);
+
+    const received: string[] = [];
+    const conn = adapter.connectRoom(
+      { protocol: 'mqtt', url: 'wss://broker.emqx.io:8084/mqtt' },
+      'room-long',
+      (payload) => received.push(payload),
+    );
+
+    await conn.ready;
+    expect(sockets.length).toBe(1);
+    expect(conn.isReady).toBe(true);
+
+    // Broker drops socket mid-session
+    sockets[0].readyState = 3;
+    sockets[0].onclose?.();
+    expect(conn.isReady).toBe(false);
+
+    // Wait briefly for the 10ms backoff reconnect + microtask handshake
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(sockets.length).toBe(2);
+    expect(conn.isReady).toBe(true);
+
+    // Messages arriving after reconnect are delivered normally
+    const incoming = encodePublishPacket('shurly/v1/room-long', 'v1.after.reconnect');
+    sockets[1].onmessage?.({ data: incoming.buffer as ArrayBuffer });
+    expect(received).toEqual(['v1.after.reconnect']);
+
+    conn.close();
+  });
 });

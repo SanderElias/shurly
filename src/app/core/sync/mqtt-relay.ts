@@ -4,8 +4,10 @@ const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 const MQTT_TOPIC_PREFIX = 'shurly/v1/';
-const KEEP_ALIVE_SECONDS = 30;
-const PING_INTERVAL_MS = 20_000;
+const KEEP_ALIVE_SECONDS = 60;
+const PING_INTERVAL_MS = 25_000;
+const RECONNECT_BASE_DELAY_MS = 1_500;
+const RECONNECT_MAX_DELAY_MS = 15_000;
 
 export type MqttWebSocketFactory = (url: string, protocols: string[]) => WebSocket;
 
@@ -212,6 +214,7 @@ export class MqttRelayAdapter implements RelayAdapter {
       }
       return new WebSocket(url, protocols);
     },
+    private readonly reconnectBaseDelayMs = RECONNECT_BASE_DELAY_MS,
   ) {}
 
   connectRoom(
@@ -220,81 +223,128 @@ export class MqttRelayAdapter implements RelayAdapter {
     onMessage: (payload: string) => void,
   ): RelayRoomConnection {
     const topic = `${MQTT_TOPIC_PREFIX}${roomId}`;
-    const reader = new MqttPacketReader();
     let ws: WebSocket | null = null;
     let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let readyFlag = false;
+    let hasConnectedOnce = false;
+    let reconnectAttempts = 0;
     let closed = false;
 
-    const cleanupTimers = () => {
+    const cleanupPing = () => {
       if (pingTimer !== null) {
         clearInterval(pingTimer);
         pingTimer = null;
       }
     };
 
+    const cleanupReconnect = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+    };
+
+    let finishResolve!: () => void;
+    let finishReject!: (err: Error) => void;
+
     const ready = new Promise<void>((resolve, reject) => {
       let settled = false;
-
-      const finishResolve = () => {
+      finishResolve = () => {
         if (settled) return;
         settled = true;
-        readyFlag = true;
         resolve();
       };
-
-      const finishReject = (err: Error) => {
+      finishReject = (err: Error) => {
         if (settled) return;
         settled = true;
-        readyFlag = false;
-        cleanupTimers();
         reject(err);
       };
+    });
 
-      try {
-        ws = this.createWebSocket(endpoint.url, ['mqtt']);
-        ws.binaryType = 'arraybuffer';
-      } catch (err) {
-        finishReject(err instanceof Error ? err : new Error(`Failed to open ${endpoint.url}`));
+    const scheduleReconnect = () => {
+      if (closed || !hasConnectedOnce || reconnectTimer !== null) {
+        return;
+      }
+      const delay = Math.min(
+        this.reconnectBaseDelayMs * Math.pow(2, reconnectAttempts),
+        RECONNECT_MAX_DELAY_MS,
+      );
+      reconnectAttempts++;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        openSocket();
+      }, delay);
+    };
+
+    const openSocket = () => {
+      if (closed || ws !== null) {
         return;
       }
 
-      ws.onopen = () => {
-        if (closed || !ws) return;
-        ws.send(encodeConnectPacket(generateClientId(), KEEP_ALIVE_SECONDS));
+      const reader = new MqttPacketReader();
+      let socket: WebSocket;
+      try {
+        socket = this.createWebSocket(endpoint.url, ['mqtt']);
+        socket.binaryType = 'arraybuffer';
+      } catch (err) {
+        if (!hasConnectedOnce) {
+          finishReject(err instanceof Error ? err : new Error(`Failed to open ${endpoint.url}`));
+        } else {
+          scheduleReconnect();
+        }
+        return;
+      }
+
+      ws = socket;
+
+      socket.onopen = () => {
+        if (closed || ws !== socket) return;
+        socket.send(encodeConnectPacket(generateClientId(), KEEP_ALIVE_SECONDS));
       };
 
-      ws.onmessage = (event) => {
-        if (closed || !ws) return;
+      socket.onmessage = (event) => {
+        if (closed || ws !== socket) return;
         const handleBytes = (bytes: Uint8Array) => {
           try {
             const packets = reader.push(bytes);
             for (const packet of packets) {
               if (packet.type === 'connack') {
                 if (packet.returnCode !== 0) {
-                  finishReject(new Error(`MQTT broker rejected connection (${packet.returnCode}).`));
-                  ws?.close();
+                  if (!hasConnectedOnce) {
+                    finishReject(new Error(`MQTT broker rejected connection (${packet.returnCode}).`));
+                  }
+                  socket.close();
                   return;
                 }
-                ws?.send(encodeSubscribePacket(1, topic));
+                socket.send(encodeSubscribePacket(1, topic));
+                cleanupPing();
                 pingTimer = setInterval(() => {
-                  if (!closed && ws?.readyState === 1) {
-                    ws.send(encodePingReqPacket());
+                  if (!closed && ws === socket && socket.readyState === 1) {
+                    socket.send(encodePingReqPacket());
                   }
                 }, PING_INTERVAL_MS);
               } else if (packet.type === 'suback') {
                 if (packet.returnCode === 0x80) {
-                  finishReject(new Error('MQTT broker rejected room subscription.'));
-                  ws?.close();
+                  if (!hasConnectedOnce) {
+                    finishReject(new Error('MQTT broker rejected room subscription.'));
+                  }
+                  socket.close();
                   return;
                 }
+                hasConnectedOnce = true;
+                readyFlag = true;
+                reconnectAttempts = 0;
                 finishResolve();
               } else if (packet.type === 'publish' && packet.topic === topic) {
                 onMessage(packet.payload);
               }
             }
           } catch (err) {
-            finishReject(err instanceof Error ? err : new Error('Malformed MQTT frame.'));
+            if (!hasConnectedOnce) {
+              finishReject(err instanceof Error ? err : new Error('Malformed MQTT frame.'));
+            }
+            socket.close();
           }
         };
 
@@ -307,16 +357,51 @@ export class MqttRelayAdapter implements RelayAdapter {
         }
       };
 
-      ws.onerror = () => {
-        finishReject(new Error(`MQTT relay error (${endpoint.url}).`));
+      socket.onerror = () => {
+        if (ws !== socket) return;
+        if (!hasConnectedOnce) {
+          readyFlag = false;
+          cleanupPing();
+          ws = null;
+          finishReject(new Error(`MQTT relay error (${endpoint.url}).`));
+        }
       };
 
-      ws.onclose = () => {
+      socket.onclose = () => {
+        if (ws !== socket) return;
         readyFlag = false;
-        cleanupTimers();
-        finishReject(new Error(`MQTT relay closed (${endpoint.url}).`));
+        cleanupPing();
+        ws = null;
+        if (!hasConnectedOnce) {
+          finishReject(new Error(`MQTT relay closed (${endpoint.url}).`));
+        } else if (!closed) {
+          scheduleReconnect();
+        }
       };
-    });
+    };
+
+    const onVisibilityChange = () => {
+      if (closed || globalThis.document?.visibilityState !== 'visible') {
+        return;
+      }
+      if (!readyFlag && ws === null && hasConnectedOnce) {
+        cleanupReconnect();
+        reconnectAttempts = 0;
+        openSocket();
+      } else if (readyFlag && ws && ws.readyState === 1) {
+        try {
+          ws.send(encodePingReqPacket());
+        } catch {
+          // Socket died while tab was suspended; onclose will reconnect.
+        }
+      }
+    };
+
+    if (typeof globalThis.document?.addEventListener === 'function') {
+      globalThis.document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+
+    openSocket();
 
     return {
       endpoint,
@@ -336,17 +421,22 @@ export class MqttRelayAdapter implements RelayAdapter {
         }
         closed = true;
         readyFlag = false;
-        cleanupTimers();
+        cleanupPing();
+        cleanupReconnect();
+        if (typeof globalThis.document?.removeEventListener === 'function') {
+          globalThis.document.removeEventListener('visibilitychange', onVisibilityChange);
+        }
         if (ws) {
+          const activeSocket = ws;
+          ws = null;
           try {
-            if (ws.readyState === 1) {
-              ws.send(encodeDisconnectPacket());
+            if (activeSocket.readyState === 1) {
+              activeSocket.send(encodeDisconnectPacket());
             }
-            ws.close(1000, 'Done');
+            activeSocket.close(1000, 'Done');
           } catch {
             // Ignore close errors.
           }
-          ws = null;
         }
       },
     };
