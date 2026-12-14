@@ -85,6 +85,13 @@ test.describe('3-way Personal Library P2P Sync', () => {
       const inviteUrl = await inviteInput.inputValue();
       expect(inviteUrl).toContain('/sync#invite=');
 
+      // Verify the QR code renders at full scannable size (never collapsed to 0px in flexbox)
+      const qrSvg = deviceA.locator('app-qr-code svg');
+      await expect(qrSvg).toBeVisible();
+      const qrBox = await qrSvg.boundingBox();
+      expect(qrBox?.width ?? 0).toBeGreaterThanOrEqual(150);
+      expect(qrBox?.height ?? 0).toBeGreaterThanOrEqual(150);
+
       // 3. Device B and Device C both join the same encrypted room
       await deviceB.goto(inviteUrl);
       await deviceC.goto(inviteUrl);

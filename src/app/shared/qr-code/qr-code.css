@@ -1,11 +1,13 @@
 :host {
-  display: inline-block;
+  display: block;
+  flex: 0 0 auto;
+  inline-size: min(12rem, 100%);
 }
 
 .qr-frame {
   position: relative;
   margin: 0;
-  inline-size: min(12rem, 100%);
+  inline-size: 100%;
   aspect-ratio: 1;
   border-radius: var(--radius-card);
   border: 1px solid var(--border-subtle);

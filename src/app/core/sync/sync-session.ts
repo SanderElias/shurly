@@ -14,7 +14,12 @@ import {
 } from '../models/sync.model';
 import { Tag } from '../models/tag.model';
 import { ManualSignalingTransport, decodeSignalCode } from './manual-signaling';
-import { PeerConnectionFactory, PeerTransport } from './peer-transport';
+import {
+  FrameAssembler,
+  PeerConnectionFactory,
+  PeerTransport,
+  encodeChunkedFrames,
+} from './peer-transport';
 import { RELAY_SIGNALING_CLIENT, RelayEnvelope, RelayRoomHandle } from './relay-signaling';
 
 export const SIGNALING_TRANSPORT = new InjectionToken<SignalingTransport>('SIGNALING_TRANSPORT', {
@@ -38,8 +43,14 @@ export const PEER_CONNECTION_FACTORY = new InjectionToken<PeerConnectionFactory>
 const MAX_CONCURRENT_BURSTS = 2;
 const PRESENCE_INTERVAL_MS = 3000;
 const PEER_STALE_MS = 12_000;
-const BURST_TIMEOUT_MS = 15_000;
+const BURST_TIMEOUT_MS = 25_000;
+const WEBRTC_OFFER_FALLBACK_MS = 6_000;
+const WEBRTC_ICE_FALLBACK_MS = 3_000;
+const RELAY_CHUNK_CHARS = 8_000;
+const RELAY_CHUNK_DELAY_MS = 20;
 const ACK_FLUSH_DELAY_MS = 150;
+
+export type BurstTransportKind = 'direct' | 'relay';
 
 interface KnownRoomPeer {
   readonly sessionId: string;
@@ -54,12 +65,16 @@ interface ActiveBurst {
   readonly remoteStateHash: string;
   readonly direction: 'outgoing' | 'incoming';
   readonly peer: PeerTransport;
+  mode: 'webrtc' | 'relay';
   appliedAnswer: boolean;
+  sentSnapshot: boolean;
   receivedSnapshot: boolean;
   receivedAck: boolean;
   sentBookmarks: number;
   sentTags: number;
   timer: ReturnType<typeof setTimeout>;
+  fallbackTimer: ReturnType<typeof setTimeout> | null;
+  readonly relayAssembler: FrameAssembler;
 }
 
 @Service()
@@ -92,8 +107,10 @@ export class SyncSession implements OnDestroy {
   private readonly _localCode = signal<string>('');
   private readonly _error = signal<string>('');
   private readonly _peerCount = signal<number>(0);
+  private readonly _inSyncPeerCount = signal<number>(0);
   private readonly _activeBurstCount = signal<number>(0);
   private readonly _burstsCompleted = signal<number>(0);
+  private readonly _lastBurstTransport = signal<BurstTransportKind | null>(null);
   private readonly _lastSummary = signal<SyncSessionSummary | null>(null);
 
   // Shared Collection Review Queue signals (all unchecked by default!)
@@ -110,8 +127,10 @@ export class SyncSession implements OnDestroy {
   readonly localCode = this._localCode.asReadonly();
   readonly error = this._error.asReadonly();
   readonly peerCount = this._peerCount.asReadonly();
+  readonly inSyncPeerCount = this._inSyncPeerCount.asReadonly();
   readonly activeBurstCount = this._activeBurstCount.asReadonly();
   readonly burstsCompleted = this._burstsCompleted.asReadonly();
+  readonly lastBurstTransport = this._lastBurstTransport.asReadonly();
   readonly lastSummary = this._lastSummary.asReadonly();
 
   readonly pendingCollectionTag = this._pendingCollectionTag.asReadonly();
@@ -159,9 +178,19 @@ export class SyncSession implements OnDestroy {
     return !this.store.getTagById(col.id);
   });
 
-  readonly transportLabel = computed(() =>
-    this._localCode() ? this.transport.label : 'E2EE Burst Mesh (Public MQTT Relays)',
-  );
+  readonly transportLabel = computed(() => {
+    if (this._localCode()) {
+      return this.transport.label;
+    }
+    const mode = this._lastBurstTransport();
+    if (mode === 'direct') {
+      return 'E2EE Burst Mesh (Direct P2P)';
+    }
+    if (mode === 'relay') {
+      return 'E2EE Burst Mesh (Encrypted Relay Fallback)';
+    }
+    return 'E2EE Burst Mesh (Public MQTT Relays)';
+  });
 
   ngOnDestroy(): void {
     this.teardownAll();
@@ -402,8 +431,10 @@ export class SyncSession implements OnDestroy {
     this._localCode.set('');
     this._error.set('');
     this._peerCount.set(0);
+    this._inSyncPeerCount.set(0);
     this._activeBurstCount.set(0);
     this._burstsCompleted.set(0);
+    this._lastBurstTransport.set(null);
     this._lastSummary.set(null);
     this._pendingCollectionTag.set(null);
     this._pendingIncomingTags.set([]);
@@ -451,6 +482,7 @@ export class SyncSession implements OnDestroy {
     }
     if (changed) {
       this._peerCount.set(this.knownPeers.size);
+      this.refreshInSyncPeerCount();
     }
   }
 
@@ -460,6 +492,7 @@ export class SyncSession implements OnDestroy {
     if (envelope.type === 'leave') {
       this.knownPeers.delete(envelope.fromId);
       this._peerCount.set(this.knownPeers.size);
+      this.refreshInSyncPeerCount();
       this.closeBurst(envelope.fromId);
       return;
     }
@@ -495,6 +528,11 @@ export class SyncSession implements OnDestroy {
 
     if (envelope.type === 'answer' && envelope.toId === this.room.sessionId) {
       await this.handleIncomingAnswer(envelope.fromId, envelope.payload);
+      return;
+    }
+
+    if (envelope.type === 'relay-frame' && envelope.toId === this.room.sessionId) {
+      await this.handleIncomingRelayFrame(envelope.fromId, envelope.frame);
     }
   }
 
@@ -525,6 +563,7 @@ export class SyncSession implements OnDestroy {
 
       if (this.myStateHash !== '' && peer.stateHash !== '' && this.myStateHash === peer.stateHash) {
         this.syncedPeerHashes.set(peer.sessionId, peer.stateHash);
+        this.refreshInSyncPeerCount();
         continue;
       }
 
@@ -536,6 +575,7 @@ export class SyncSession implements OnDestroy {
         void this.initiateBurstWithPeer(peer, myScope);
       }
     }
+    this.refreshInSyncPeerCount();
   }
 
   private async initiateBurstWithPeer(remotePeer: KnownRoomPeer, scope: SyncScope): Promise<void> {
@@ -562,8 +602,9 @@ export class SyncSession implements OnDestroy {
           senderDeviceId: this.store.deviceId(),
         },
       });
+      this.armWebRtcFallbackTimer(remotePeer.sessionId, WEBRTC_OFFER_FALLBACK_MS);
     } catch {
-      this.closeBurst(remotePeer.sessionId);
+      void this.activateRelayFallback(remotePeer.sessionId);
     }
   }
 
@@ -635,8 +676,11 @@ export class SyncSession implements OnDestroy {
     burst.appliedAnswer = true;
     try {
       await burst.peer.applyAnswerSdp(answer.sdp);
+      // Direct WebRTC gets a bounded window to complete ICE; if NAT/mDNS blocks it,
+      // automatically switch this burst to E2EE relay frames.
+      this.armWebRtcFallbackTimer(remotePeerId, WEBRTC_ICE_FALLBACK_MS);
     } catch {
-      this.closeBurst(remotePeerId);
+      void this.activateRelayFallback(remotePeerId);
     }
   }
 
@@ -652,15 +696,41 @@ export class SyncSession implements OnDestroy {
     const peer = new PeerTransport(
       {
         onOpen: () => {
+          const active = this.activeBursts.get(remotePeerId);
+          if (!active || active.mode !== 'webrtc') {
+            return;
+          }
+          this.clearFallbackTimer(active);
+          this._lastBurstTransport.set('direct');
           void this.sendBurstSnapshot(remotePeerId);
         },
         onMessage: (message) => {
+          const active = this.activeBursts.get(remotePeerId);
+          if (!active || active.mode !== 'webrtc') {
+            return;
+          }
           void this.handleBurstMessage(remotePeerId, message);
         },
         onClose: () => {
+          const active = this.activeBursts.get(remotePeerId);
+          if (!active || active.mode !== 'webrtc') {
+            return;
+          }
+          if (!active.receivedSnapshot && !active.receivedAck && active.direction === 'outgoing') {
+            void this.activateRelayFallback(remotePeerId);
+            return;
+          }
           this.closeBurst(remotePeerId);
         },
         onError: () => {
+          const active = this.activeBursts.get(remotePeerId);
+          if (!active || active.mode !== 'webrtc') {
+            return;
+          }
+          if (!active.peer.isOpen) {
+            void this.activateRelayFallback(remotePeerId);
+            return;
+          }
           this.closeBurst(remotePeerId);
         },
       },
@@ -672,12 +742,16 @@ export class SyncSession implements OnDestroy {
       remoteStateHash,
       direction,
       peer,
+      mode: 'webrtc',
       appliedAnswer: false,
+      sentSnapshot: false,
       receivedSnapshot: false,
       receivedAck: false,
       sentBookmarks: 0,
       sentTags: 0,
       timer,
+      fallbackTimer: null,
+      relayAssembler: new FrameAssembler(),
     };
 
     this.activeBursts.set(remotePeerId, burst);
@@ -685,17 +759,125 @@ export class SyncSession implements OnDestroy {
     return burst;
   }
 
+  private armWebRtcFallbackTimer(remotePeerId: string, delayMs: number): void {
+    const burst = this.activeBursts.get(remotePeerId);
+    if (!burst || burst.mode !== 'webrtc' || burst.peer.isOpen) {
+      return;
+    }
+    this.clearFallbackTimer(burst);
+    burst.fallbackTimer = setTimeout(() => {
+      void this.activateRelayFallback(remotePeerId);
+    }, delayMs);
+  }
+
+  private clearFallbackTimer(burst: ActiveBurst): void {
+    if (burst.fallbackTimer !== null) {
+      clearTimeout(burst.fallbackTimer);
+      burst.fallbackTimer = null;
+    }
+  }
+
+  private async activateRelayFallback(remotePeerId: string): Promise<void> {
+    const burst = this.activeBursts.get(remotePeerId);
+    if (!burst || !this.room || burst.mode === 'relay' || burst.peer.isOpen) {
+      return;
+    }
+
+    burst.mode = 'relay';
+    this.clearFallbackTimer(burst);
+    burst.peer.close();
+    this._lastBurstTransport.set('relay');
+
+    await this.sendBurstSnapshot(remotePeerId);
+  }
+
+  private async handleIncomingRelayFrame(fromId: string, frame: string): Promise<void> {
+    if (!this.room) {
+      return;
+    }
+
+    let burst = this.activeBursts.get(fromId);
+    if (!burst) {
+      const remoteHash = this.knownPeers.get(fromId)?.stateHash ?? '';
+      burst = this.createBurstEntry(fromId, remoteHash, 'incoming');
+    }
+
+    if (burst.mode !== 'relay') {
+      burst.mode = 'relay';
+      this.clearFallbackTimer(burst);
+      burst.peer.close();
+      this._lastBurstTransport.set('relay');
+    }
+
+    let message: PeerProtocolMessage | null = null;
+    try {
+      message = burst.relayAssembler.push(frame);
+    } catch {
+      this.closeBurst(fromId);
+      return;
+    }
+
+    if (!message) {
+      return;
+    }
+
+    if (message.type === 'sync-snapshot' && !this._scope()) {
+      this._scope.set(message.snapshot.scope);
+      this.myStateHash = await this.store.computeStateHash(message.snapshot.scope);
+    }
+
+    if (!burst.sentSnapshot && message.type === 'sync-snapshot') {
+      await this.sendBurstSnapshot(fromId);
+    }
+
+    await this.handleBurstMessage(fromId, message);
+  }
+
+  private async sendBurstMessage(burst: ActiveBurst, message: PeerProtocolMessage): Promise<void> {
+    if (burst.mode === 'webrtc') {
+      if (burst.peer.isOpen) {
+        burst.peer.send(message);
+      }
+      return;
+    }
+
+    if (!this.room) {
+      return;
+    }
+
+    const frames = encodeChunkedFrames(message, RELAY_CHUNK_CHARS);
+    for (let i = 0; i < frames.length; i++) {
+      if (!this.room || !this.activeBursts.has(burst.remotePeerId)) {
+        return;
+      }
+      await this.room.publishEnvelope({
+        version: 1,
+        type: 'relay-frame',
+        fromId: this.room.sessionId,
+        toId: burst.remotePeerId,
+        frame: frames[i],
+      });
+      if (i + 1 < frames.length) {
+        await new Promise((resolve) => setTimeout(resolve, RELAY_CHUNK_DELAY_MS));
+      }
+    }
+  }
+
   private async sendBurstSnapshot(remotePeerId: string): Promise<void> {
     const burst = this.activeBursts.get(remotePeerId);
     const scope = this._scope();
-    if (!burst || !scope || !burst.peer.isOpen) {
+    if (!burst || !scope || burst.sentSnapshot) {
       return;
     }
+    if (burst.mode === 'webrtc' && !burst.peer.isOpen) {
+      return;
+    }
+    burst.sentSnapshot = true;
     try {
       const snapshot = await this.store.buildSyncSnapshot(scope);
       burst.sentBookmarks = snapshot.bookmarks.length;
       burst.sentTags = snapshot.tags.length;
-      burst.peer.send({ type: 'sync-snapshot', snapshot });
+      await this.sendBurstMessage(burst, { type: 'sync-snapshot', snapshot });
     } catch {
       this.closeBurst(remotePeerId);
     }
@@ -721,32 +903,28 @@ export class SyncSession implements OnDestroy {
         this.myStateHash = await this.store.computeStateHash(scope);
         void this.broadcastPresence();
 
-        if (burst.peer.isOpen) {
-          burst.peer.send({
-            type: 'sync-ack',
-            deviceId: this.store.deviceId(),
-            summary: mergeSummary,
-          });
-        }
+        await this.sendBurstMessage(burst, {
+          type: 'sync-ack',
+          deviceId: this.store.deviceId(),
+          summary: mergeSummary,
+        });
       } else {
         const diff = await this.store.computeCollectionReviewDiff(message.snapshot, scope);
         this.ingestReviewDiff(diff);
 
-        if (burst.peer.isOpen) {
-          burst.peer.send({
-            type: 'sync-ack',
-            deviceId: this.store.deviceId(),
-            summary: {
-              bookmarksAdded: 0,
-              bookmarksUpdated: 0,
-              bookmarksDeleted: 0,
-              tagsAdded: 0,
-              tagsUpdated: 0,
-              tagsDeleted: 0,
-              rejectedCount: diff.rejectedCount,
-            },
-          });
-        }
+        await this.sendBurstMessage(burst, {
+          type: 'sync-ack',
+          deviceId: this.store.deviceId(),
+          summary: {
+            bookmarksAdded: 0,
+            bookmarksUpdated: 0,
+            bookmarksDeleted: 0,
+            tagsAdded: 0,
+            tagsUpdated: 0,
+            tagsDeleted: 0,
+            rejectedCount: diff.rejectedCount,
+          },
+        });
       }
 
       this.checkBurstCompletion(remotePeerId);
@@ -768,6 +946,7 @@ export class SyncSession implements OnDestroy {
     const latestPeerHash = this.knownPeers.get(remotePeerId)?.stateHash ?? burst.remoteStateHash;
     this.syncedPeerHashes.set(remotePeerId, latestPeerHash);
     this._burstsCompleted.update((n) => n + 1);
+    this.refreshInSyncPeerCount();
 
     setTimeout(() => {
       this.closeBurst(remotePeerId);
@@ -781,9 +960,26 @@ export class SyncSession implements OnDestroy {
     }
     this.activeBursts.delete(remotePeerId);
     clearTimeout(burst.timer);
+    this.clearFallbackTimer(burst);
+    burst.relayAssembler.clear();
     burst.peer.close();
     this._activeBurstCount.set(this.activeBursts.size);
     this.schedulePendingBursts();
+  }
+
+  private refreshInSyncPeerCount(): void {
+    let count = 0;
+    for (const peer of this.knownPeers.values()) {
+      const syncedHash = this.syncedPeerHashes.get(peer.sessionId);
+      const matchesLocal =
+        this.myStateHash !== '' && peer.stateHash !== '' && this.myStateHash === peer.stateHash;
+      const matchesSynced =
+        syncedHash !== undefined && peer.stateHash !== '' && syncedHash === peer.stateHash;
+      if (matchesLocal || matchesSynced) {
+        count++;
+      }
+    }
+    this._inSyncPeerCount.set(count);
   }
 
   private ingestReviewDiff(diff: SyncReviewDiff): void {
@@ -997,6 +1193,8 @@ export class SyncSession implements OnDestroy {
     }
     for (const burst of this.activeBursts.values()) {
       clearTimeout(burst.timer);
+      this.clearFallbackTimer(burst);
+      burst.relayAssembler.clear();
       burst.peer.close();
     }
     this.activeBursts.clear();

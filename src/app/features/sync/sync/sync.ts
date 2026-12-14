@@ -214,9 +214,9 @@ export class SyncPage {
       return;
     }
 
-    this.joinInviteInput.set('');
     try {
       await this.session.joinInviteRoom(secret);
+      this.joinInviteInput.set('');
     } catch {
       // Error signal is already populated by SyncSession.
     }

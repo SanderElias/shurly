@@ -134,6 +134,14 @@ export type RelayEnvelope =
       readonly fromId: string;
       readonly toId: string;
       readonly payload: SignalPayload;
+    }
+  | {
+      readonly version: 1;
+      readonly msgId?: string;
+      readonly type: 'relay-frame';
+      readonly fromId: string;
+      readonly toId: string;
+      readonly frame: string;
     };
 
 function validateRelayEnvelope(raw: unknown): RelayEnvelope {
@@ -179,6 +187,23 @@ function validateRelayEnvelope(raw: unknown): RelayEnvelope {
       fromId: data['fromId'],
       toId: data['toId'],
       payload: validateSignalPayload(data['payload']),
+    };
+  }
+
+  if (
+    data['type'] === 'relay-frame' &&
+    typeof data['toId'] === 'string' &&
+    data['toId'] &&
+    typeof data['frame'] === 'string' &&
+    data['frame'].length > 0
+  ) {
+    return {
+      version: 1,
+      ...(msgId ? { msgId } : {}),
+      type: 'relay-frame',
+      fromId: data['fromId'],
+      toId: data['toId'],
+      frame: data['frame'],
     };
   }
 

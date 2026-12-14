@@ -96,7 +96,7 @@ export interface PeerTransportCallbacks {
 
 export type PeerConnectionFactory = (config: RTCConfiguration) => RTCPeerConnection;
 
-const ICE_GATHER_TIMEOUT_MS = 3500;
+const ICE_GATHER_TIMEOUT_MS = 2000;
 
 async function waitForIceGathering(
   pc: RTCPeerConnection,

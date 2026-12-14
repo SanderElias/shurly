@@ -37,8 +37,18 @@
             @if (session.isRoomActive()) {
               {{ session.peerCount() }}
               {{ session.peerCount() === 1 ? 'other peer' : 'other peers' }} in room ·
-              {{ session.burstsCompleted() }}
-              {{ session.burstsCompleted() === 1 ? 'burst sync' : 'burst syncs' }} completed
+              @if (session.activeBurstCount() > 0) {
+                Syncing...
+              } @else if (
+                session.burstsCompleted() === 0 &&
+                session.peerCount() > 0 &&
+                session.inSyncPeerCount() >= session.peerCount()
+              ) {
+                Already up to date
+              } @else {
+                {{ session.burstsCompleted() }}
+                {{ session.burstsCompleted() === 1 ? 'burst sync' : 'burst syncs' }} completed
+              }
             } @else {
               Burst sync complete (connection closed)
             }
@@ -358,9 +368,9 @@
           <button
             type="submit"
             class="btn-primary btn-sm"
-            [disabled]="!joinInviteInput().trim()"
+            [disabled]="!joinInviteInput().trim() || session.status() === 'connecting'"
           >
-            Join room
+            {{ session.status() === 'connecting' ? 'Joining room...' : 'Join room' }}
           </button>
         </div>
       </form>
