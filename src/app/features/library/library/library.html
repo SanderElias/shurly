@@ -4,8 +4,8 @@
       <button
         type="button"
         class="nav-item"
-        [class.is-active]="!activeCollection() && selectedTags().length === 0"
-        [attr.aria-current]="!activeCollection() && selectedTags().length === 0 ? 'page' : null"
+        [class.is-active]="!activeCollection() && selectedTagIds().length === 0"
+        [attr.aria-current]="!activeCollection() && selectedTagIds().length === 0 ? 'page' : null"
         (click)="selectAllBookmarks()"
       >
         <span>All bookmarks</span>
@@ -27,7 +27,7 @@
       </div>
 
       @if (store.collections().length === 0) {
-        <p class="sidebar-empty">Group tags into named collections to browse and share.</p>
+        <p class="sidebar-empty">Create a collection tag to curate and share links P2P.</p>
       } @else {
         <ul class="collection-list">
           @for (collection of store.collections(); track collection.id) {
@@ -39,8 +39,8 @@
                 [attr.aria-current]="selectedCollectionId() === collection.id ? 'page' : null"
                 (click)="selectCollection(collection.id)"
               >
-                <span class="collection-nav-name">{{ collection.name }}</span>
-                <span class="badge">{{ store.collectionBookmarkCounts().get(collection.id) ?? 0 }}</span>
+                <span class="collection-nav-name">{{ collection.label }}</span>
+                <span class="badge">{{ store.tagBookmarkCounts().get(collection.id) ?? 0 }}</span>
               </button>
             </li>
           }
@@ -51,27 +51,30 @@
     <section class="sidebar-section">
       <div class="section-heading">
         <h2>Tags</h2>
-        @if (selectedTags().length > 0) {
-          <button type="button" class="btn-ghost btn-sm" (click)="selectedTags.set([])">
+        @if (selectedTagIds().length > 0) {
+          <button type="button" class="btn-ghost btn-sm" (click)="selectedTagIds.set([])">
             Reset
           </button>
+        } @else {
+          <a class="btn btn-ghost btn-sm" routerLink="/tags">Manage</a>
         }
       </div>
 
-      @if (store.allTags().length === 0) {
+      @if (store.regularTagsWithCounts().length === 0) {
         <p class="sidebar-empty">Tags appear here as you save links.</p>
       } @else {
         <div class="tag-cloud" role="list" aria-label="Filter by tag">
-          @for (tag of store.allTags(); track tag.name) {
+          @for (entry of store.regularTagsWithCounts(); track entry.tag.id) {
             <button
               type="button"
               class="chip"
-              [class.is-active]="selectedTagSet().has(tag.name)"
-              [attr.aria-pressed]="selectedTagSet().has(tag.name)"
-              (click)="toggleTagFilter(tag.name)"
+              [class.is-active]="selectedTagIdSet().has(entry.tag.id)"
+              [attr.aria-pressed]="selectedTagIdSet().has(entry.tag.id)"
+              [title]="entry.tag.description || entry.tag.label"
+              (click)="toggleTagFilter(entry.tag.id)"
             >
-              <span>#{{ tag.name }}</span>
-              <span class="tag-count">{{ tag.count }}</span>
+              <span>{{ entry.tag.label }}</span>
+              <span class="tag-count">{{ entry.count }}</span>
             </button>
           }
         </div>
@@ -88,34 +91,13 @@
       <header class="collection-banner card">
         <div class="collection-banner-main">
           <div class="collection-title-row">
-            <h1>{{ collection.name }}</h1>
-            <span
-              class="badge"
-              [class.badge--collab]="collection.shareMode === 'collaborative'"
-              [class.badge--readonly]="collection.shareMode === 'readonly'"
-            >
-              {{ collection.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only' }}
-            </span>
+            <h1>{{ collection.label }}</h1>
+            <span class="badge badge--brand">Collection</span>
           </div>
 
           @if (collection.description) {
             <p class="collection-description">{{ collection.description }}</p>
           }
-
-          <div class="collection-tags-row">
-            <span class="rule-label">Includes links with any tag:</span>
-            @for (tag of collection.tags; track tag) {
-              <button
-                type="button"
-                class="chip"
-                [class.is-active]="selectedTagSet().has(tag)"
-                [attr.aria-pressed]="selectedTagSet().has(tag)"
-                (click)="toggleTagFilter(tag)"
-              >
-                #{{ tag }}
-              </button>
-            }
-          </div>
         </div>
 
         <div class="collection-banner-actions">
@@ -136,14 +118,43 @@
           <button
             type="button"
             class="btn-ghost btn-sm"
-            (click)="openEditCollection(collection)"
+            (click)="openEditTag(collection)"
           >
             Edit
           </button>
           <button
             type="button"
             class="btn-danger btn-sm"
-            (click)="handleDeleteCollection(collection)"
+            (click)="handleDeleteTag(collection)"
+          >
+            Delete
+          </button>
+        </div>
+      </header>
+    } @else if (activeSingleRegularTag(); as activeTag) {
+      <header class="collection-banner card">
+        <div class="collection-banner-main">
+          <div class="collection-title-row">
+            <h1>{{ activeTag.label }}</h1>
+            <span class="badge">Tag</span>
+          </div>
+          @if (activeTag.description) {
+            <p class="collection-description">{{ activeTag.description }}</p>
+          }
+        </div>
+
+        <div class="collection-banner-actions">
+          <button
+            type="button"
+            class="btn-ghost btn-sm"
+            (click)="openEditTag(activeTag)"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="btn-danger btn-sm"
+            (click)="handleDeleteTag(activeTag)"
           >
             Delete
           </button>
@@ -157,7 +168,7 @@
         <input
           id="library-search"
           type="search"
-          placeholder="Search titles, URLs, notes, or #tags..."
+          placeholder="Search titles, URLs, notes, or tags..."
           [value]="searchQuery()"
           (input)="onSearchInput($event)"
         />
@@ -168,7 +179,7 @@
           {{ filteredBookmarks().length }}
           {{ filteredBookmarks().length === 1 ? 'bookmark' : 'bookmarks' }}
         </span>
-        @if (searchQuery() || selectedTags().length > 0) {
+        @if (searchQuery() || selectedTagIds().length > 0) {
           <button type="button" class="btn-ghost btn-sm" (click)="clearFilters()">
             Clear filters
           </button>
@@ -194,7 +205,11 @@
             browser bookmarks.
           </p>
           <div class="empty-actions">
-            <button type="button" class="btn-primary" (click)="openAddBookmark()">
+            <button
+              type="button"
+              class="btn-primary"
+              (click)="openAddBookmark(activeCollection()?.id ?? null)"
+            >
               Add your first bookmark
             </button>
             <a routerLink="/tools" class="btn">Import or set up bookmarklet</a>
@@ -203,7 +218,7 @@
           <h2>No matching bookmarks</h2>
           <p>Try clearing your search or tag filters, or add a new link here.</p>
           <div class="empty-actions">
-            @if (searchQuery() || selectedTags().length > 0) {
+            @if (searchQuery() || selectedTagIds().length > 0) {
               <button type="button" class="btn-ghost" (click)="clearFilters()">
                 Clear filters
               </button>
@@ -223,9 +238,10 @@
         @for (bookmark of filteredBookmarks(); track bookmark.id) {
           <app-bookmark-card
             [bookmark]="bookmark"
+            [tags]="store.resolveBookmarkTags(bookmark)"
             [deviceId]="store.deviceId()"
-            [activeTags]="selectedTags()"
-            (tagSelected)="toggleTagFilter($event)"
+            [activeTagIds]="activeFilterTagIds()"
+            (tagSelected)="handleCardTagClick($event)"
             (opened)="handleOpenBookmark($event)"
             (editRequested)="openEditBookmark($event)"
             (deleteRequested)="handleDeleteBookmark($event)"
@@ -249,9 +265,8 @@
         [heading]="editingBookmark() ? 'Edit bookmark' : 'Add bookmark'"
         [submitLabel]="editingBookmark() ? 'Save changes' : 'Save bookmark'"
         [initialDraft]="bookmarkEditorInitialDraft()"
-        [availableTags]="availableTagNames()"
-        [requiredAnyTags]="modalCollection()?.tags ?? []"
-        [collectionName]="modalCollection()?.name ?? ''"
+        [availableTags]="availableRegularTagLabels()"
+        [collections]="store.collections()"
         (saved)="handleSaveBookmark($event)"
         (cancelled)="closeModals()"
       />
@@ -259,20 +274,19 @@
   </div>
 }
 
-@if (collectionModalOpen()) {
+@if (tagModalOpen()) {
   <div class="modal-backdrop" role="presentation" (click)="closeModals()">
     <div
       class="modal-panel card"
       role="dialog"
       aria-modal="true"
-      aria-label="Collection editor"
+      aria-label="Collection and tag editor"
       (click)="$event.stopPropagation()"
     >
       <app-collection-editor
-        [editingCollection]="editingCollection()"
-        [canEditRules]="canEditCollectionRules()"
-        [availableTags]="availableTagNames()"
-        (saved)="handleSaveCollection($event)"
+        [editingTag]="editingTag()"
+        [defaultIsCollection]="defaultModalIsCollection()"
+        (saved)="handleSaveTag($event)"
         (cancelled)="closeModals()"
       />
     </div>

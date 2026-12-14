@@ -9,16 +9,121 @@
   }
 
   <div class="tools-grid">
+    <section class="card tool-card" aria-labelledby="install-heading">
+      <div class="tool-card-header">
+        <h2 id="install-heading">Install ShURLy</h2>
+        @if (pwaInstall.isInstalled()) {
+          <span class="badge badge--brand">Installed</span>
+        }
+      </div>
+
+      @if (pwaInstall.isInstalled()) {
+        @if (pwaInstall.isAndroid()) {
+          <p>
+            ShURLy is installed on this device, works offline, and is available in Android's native
+            <strong>Share</strong> sheet.
+          </p>
+        } @else {
+          <p>ShURLy is installed on this device and ready for offline use.</p>
+        }
+      } @else if (pwaInstall.canPromptInstall()) {
+        @if (pwaInstall.isAndroid()) {
+          <p>
+            Install ShURLy as an app on your home screen so it works offline and appears directly in
+            Android's native <strong>Share</strong> sheet.
+          </p>
+        } @else {
+          <p>
+            Install ShURLy as a standalone app for quick access from your launcher and offline use.
+          </p>
+        }
+        <div class="tool-actions">
+          <button
+            type="button"
+            class="btn-primary"
+            [disabled]="pwaInstall.isPrompting()"
+            (click)="installApp()"
+          >
+            {{ pwaInstall.isPrompting() ? 'Installing...' : 'Install ShURLy' }}
+          </button>
+        </div>
+      } @else if (pwaInstall.isIos()) {
+        <p>
+          iOS doesn't allow a one-tap web install button. Add ShURLy from your browser's Share menu:
+        </p>
+        <ol class="install-steps">
+          <li>Tap the <strong>Share</strong> button in your browser toolbar.</li>
+          <li>Choose <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+        </ol>
+      } @else if (pwaInstall.platform() === 'android-firefox') {
+        <p>
+          Install ShURLy from Firefox's menu so it works offline and appears in Android's native
+          <strong>Share</strong> sheet:
+        </p>
+        <ol class="install-steps">
+          <li>Open the browser menu (<strong>⋮</strong>).</li>
+          <li>Tap <strong>Install</strong> (or <strong>Add app to Home screen</strong>).</li>
+        </ol>
+      } @else if (pwaInstall.isAndroid()) {
+        <p>
+          Install ShURLy from your browser menu to add it to your home screen and enable Android's
+          native <strong>Share</strong> sheet:
+        </p>
+        <ol class="install-steps">
+          <li>Open the browser menu (<strong>⋮</strong>).</li>
+          <li>Tap <strong>Install app</strong> (or <strong>Add to Home screen</strong>).</li>
+        </ol>
+      } @else if (pwaInstall.platform() === 'desktop-safari') {
+        <p>Install ShURLy as a Mac app directly from Safari:</p>
+        <ol class="install-steps">
+          <li>Open <strong>File → Add to Dock</strong> (or <strong>Share → Add to Dock</strong>).</li>
+          <li>Click <strong>Add</strong> to keep ShURLy in your Dock.</li>
+        </ol>
+      } @else if (pwaInstall.platform() === 'desktop-firefox') {
+        <p>
+          Firefox on desktop doesn't support built-in web app installation. Use the
+          <strong>Bookmarklet</strong> to save links quickly, or open ShURLy in a Chromium browser
+          if you prefer a standalone app window.
+        </p>
+      } @else {
+        <p>
+          Install ShURLy as a standalone app using the install icon in your browser's address bar or
+          menu (<strong>Install ShURLy</strong> / <strong>Add to Home screen</strong>).
+        </p>
+      }
+
+      @if (installMessage()) {
+        <p class="status-ok" role="status" aria-live="polite">{{ installMessage() }}</p>
+      }
+    </section>
+
     <section class="card tool-card">
-      <h2>Bookmarklet</h2>
+      <h2>Bookmarklet &amp; Protocol Handler</h2>
       <p>
-        Drag this button to your browser bookmarks bar. Click it on any website to save the current
-        URL and page title directly into ShURLy.
+        Drag this button to your browser bookmarks bar to save the current page directly into
+        ShURLy.
       </p>
       <div class="tool-actions">
         <a class="btn btn-primary" [href]="safeBookmarkletHref()">+ Save to ShURLy</a>
         <button type="button" class="btn-ghost" (click)="copyBookmarklet()">Copy code</button>
       </div>
+      @if (canRegisterProtocol()) {
+        <p class="field-hint">
+          For desktop scripts, notes, or launchers, register <code>web+shurly://</code> links (e.g.
+          <code>web+shurly://add?url=https://example.com&amp;tags=dev</code>).
+        </p>
+        <div class="tool-actions">
+          <button type="button" class="btn-ghost btn-sm" (click)="registerProtocolHandler()">
+            Register web+shurly:// handler
+          </button>
+        </div>
+        @if (protocolMessage()) {
+          <p class="status-ok" role="status">{{ protocolMessage() }}</p>
+        }
+        @if (protocolError()) {
+          <p class="field-error" role="alert">{{ protocolError() }}</p>
+        }
+      }
     </section>
 
     <section class="card tool-card">
@@ -122,28 +227,6 @@
       @if (backupError()) {
         <p class="field-error" role="alert">{{ backupError() }}</p>
       }
-    </section>
-
-    <section class="card tool-card">
-      <h2>Android Share Sheet &amp; Device</h2>
-      <p>
-        Install ShURLy as an app (PWA) on Android from your browser menu to make it appear directly
-        in Android's native <strong>Share</strong> sheet.
-      </p>
-      <div class="device-box">
-        <span class="device-label">This device ID (used for usage counters &amp; P2P sync)</span>
-        <div class="device-row">
-          <code>{{ store.deviceId() || 'Initializing...' }}</code>
-          <button
-            type="button"
-            class="btn-ghost btn-sm"
-            [disabled]="!store.deviceId()"
-            (click)="copyDeviceId()"
-          >
-            Copy
-          </button>
-        </div>
-      </div>
     </section>
   </div>
 </div>

@@ -163,6 +163,13 @@ blockquote {
   border-color: var(--brand);
 }
 
+.chip--collection {
+  background: var(--brand-soft);
+  border-color: color-mix(in oklab, var(--brand) 38%, transparent);
+  color: var(--brand);
+  font-weight: var(--font-weight-6);
+}
+
 .chip.is-active {
   background: var(--brand);
   border-color: var(--brand);
@@ -199,6 +206,40 @@ blockquote {
   color: var(--brand);
 }
 
+.badge--changed {
+  background: color-mix(in oklab, var(--warning) 18%, transparent);
+  color: var(--warning);
+}
+
+.badge--danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.code-box {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+.notice-banner,
+.error-banner {
+  margin: 0;
+  padding: var(--size-2) var(--size-3);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-0);
+}
+
+.notice-banner {
+  background: var(--brand-soft);
+}
+
+.error-banner {
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-weight: var(--font-weight-6);
+}
+
 .card {
   background: var(--surface-elevated);
   border: 1px solid var(--border-subtle);
@@ -212,7 +253,8 @@ blockquote {
   gap: var(--size-1);
 }
 
-.field-group label {
+.field-group label,
+.field-label {
   font-size: var(--font-size-0);
   font-weight: var(--font-weight-6);
   color: var(--text-2);

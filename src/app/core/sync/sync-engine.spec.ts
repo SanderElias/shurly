@@ -1,7 +1,24 @@
 import { Bookmark } from '../models/bookmark.model';
-import { Collection } from '../models/collection.model';
 import { SyncSnapshot } from '../models/sync.model';
-import { extractSyncSnapshot, mergeSyncSnapshot } from './sync-engine';
+import { Tag } from '../models/tag.model';
+import {
+  computeScopeStateHash,
+  computeSyncReviewDiff,
+  extractSyncSnapshot,
+  mergeSyncSnapshot,
+} from './sync-engine';
+
+function makeTag(overrides: Partial<Tag> = {}): Tag {
+  return {
+    id: overrides.id ?? 'tag-1',
+    label: overrides.label ?? 'angular',
+    description: overrides.description ?? '',
+    isCollection: overrides.isCollection ?? false,
+    createdAt: overrides.createdAt ?? 1000,
+    updatedAt: overrides.updatedAt ?? 1000,
+    deletedAt: overrides.deletedAt ?? null,
+  };
+}
 
 function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
   return {
@@ -9,7 +26,8 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
     url: overrides.url ?? 'https://angular.dev/',
     title: overrides.title ?? 'Angular',
     description: overrides.description ?? '',
-    tags: overrides.tags ?? ['angular'],
+    tagIds: overrides.tagIds ?? ['tag-1'],
+    removedTagIds: overrides.removedTagIds ?? [],
     createdAt: overrides.createdAt ?? 1000,
     updatedAt: overrides.updatedAt ?? 1000,
     deletedAt: overrides.deletedAt ?? null,
@@ -17,22 +35,8 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
   };
 }
 
-function makeCollection(overrides: Partial<Collection> = {}): Collection {
-  return {
-    id: overrides.id ?? 'col-1',
-    name: overrides.name ?? 'Frontend',
-    description: overrides.description ?? 'Web dev gems',
-    tags: overrides.tags ?? ['angular', 'css'],
-    shareMode: overrides.shareMode ?? 'collaborative',
-    ownerId: overrides.ownerId ?? 'device-owner',
-    createdAt: overrides.createdAt ?? 1000,
-    updatedAt: overrides.updatedAt ?? 1000,
-    deletedAt: overrides.deletedAt ?? null,
-  };
-}
-
 describe('sync-engine', () => {
-  it('merges personal libraries with LWW timestamps, tombstones, and G-Counter usage', () => {
+  it('merges personal libraries with LWW timestamps, tombstones, tags, and G-Counter usage', () => {
     const localState = {
       bookmarks: [
         makeBookmark({
@@ -47,11 +51,11 @@ describe('sync-engine', () => {
           updatedAt: 1000,
         }),
       ],
-      collections: [makeCollection({ id: 'col-1', updatedAt: 1000 })],
+      tags: [makeTag({ id: 'tag-1', label: 'angular', updatedAt: 1000 })],
     };
 
     const incoming: SyncSnapshot = {
-      version: 1,
+      version: 2,
       scope: { kind: 'personal' },
       senderDeviceId: 'device-b',
       sentAt: 2000,
@@ -72,19 +76,19 @@ describe('sync-engine', () => {
           id: 'bm-new',
           url: 'https://open-props.style/',
           title: 'Open Props',
-          tags: ['css'],
+          tagIds: ['tag-2'],
           updatedAt: 1500,
         }),
       ],
-      collections: [makeCollection({ id: 'col-2', name: 'Design', tags: ['css'], ownerId: 'device-b' })],
+      tags: [makeTag({ id: 'tag-2', label: 'Design', isCollection: true })],
     };
 
-    const result = mergeSyncSnapshot(localState, incoming, { kind: 'personal' }, 'device-a');
+    const result = mergeSyncSnapshot(localState, incoming, { kind: 'personal' });
 
     expect(result.summary.bookmarksAdded).toBe(1);
     expect(result.summary.bookmarksUpdated).toBe(1);
     expect(result.summary.bookmarksDeleted).toBe(1);
-    expect(result.summary.collectionsAdded).toBe(1);
+    expect(result.summary.tagsAdded).toBe(1);
     expect(result.summary.rejectedCount).toBe(0);
 
     const shared = result.bookmarks.find((b) => b.id === 'bm-shared')!;
@@ -95,144 +99,181 @@ describe('sync-engine', () => {
     expect(deleted.deletedAt).toBe(2000);
   });
 
-  it('strictly isolates collection snapshots so private bookmarks never leak', () => {
+  it('strictly isolates collection snapshots to bookmarks carrying collectionId and their referenced tags', () => {
+    const colTag = makeTag({ id: 'col-fe', label: 'Frontend', isCollection: true });
+    const cssTag = makeTag({ id: 'tag-css', label: 'css' });
+    const privTag = makeTag({ id: 'tag-priv', label: 'personal' });
+
     const state = {
       bookmarks: [
-        makeBookmark({ id: 'bm-match', tags: ['angular'] }),
-        makeBookmark({ id: 'bm-private', url: 'https://bank.example/', tags: ['finance'] }),
-        makeBookmark({ id: 'bm-deleted-match', tags: ['css'], deletedAt: 1500, updatedAt: 1500 }),
+        makeBookmark({ id: 'bm-match', tagIds: ['col-fe', 'tag-css'] }),
+        makeBookmark({ id: 'bm-private', url: 'https://bank.example/', tagIds: ['tag-priv'] }),
       ],
-      collections: [
-        makeCollection({ id: 'col-fe', tags: ['angular', 'css'] }),
-        makeCollection({ id: 'col-private', name: 'Private', tags: ['finance'] }),
-      ],
+      tags: [colTag, cssTag, privTag],
     };
 
     const snapshot = extractSyncSnapshot(
       state,
       { kind: 'collection', collectionId: 'col-fe' },
-      'device-owner',
+      'device-a',
     );
 
-    expect(snapshot.collections.map((c) => c.id)).toEqual(['col-fe']);
-    expect(snapshot.bookmarks.map((b) => b.id).sort()).toEqual(['bm-deleted-match', 'bm-match']);
+    expect(snapshot.bookmarks.map((b) => b.id)).toEqual(['bm-match']);
+    expect(snapshot.tags.map((t) => t.id).sort()).toEqual(['col-fe', 'tag-css']);
   });
 
-  it('rejects non-owner tag-rule edits while allowing collaborative bookmark contributions', () => {
-    const collection = makeCollection({
+  it('keeps local tag labels personal and merges peer tags add-only while respecting removedTagIds', () => {
+    const localCol = makeTag({
       id: 'col-fe',
-      tags: ['angular', 'css'],
-      shareMode: 'collaborative',
-      ownerId: 'device-owner',
+      label: 'My Personal Name',
+      description: 'My notes',
+      isCollection: true,
       updatedAt: 1000,
     });
+    const localKeepTag = makeTag({ id: 'tag-keep', label: 'local-only' });
 
     const localState = {
-      bookmarks: [makeBookmark({ id: 'bm-1', tags: ['angular'] })],
-      collections: [collection],
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-1',
+          tagIds: ['col-fe', 'tag-keep'],
+          removedTagIds: ['tag-blocked'],
+          updatedAt: 1000,
+        }),
+      ],
+      tags: [localCol, localKeepTag],
     };
 
-    const incomingFromCollaborator: SyncSnapshot = {
-      version: 1,
+    const incoming: SyncSnapshot = {
+      version: 2,
+      scope: { kind: 'collection', collectionId: 'col-fe', collectionLabel: 'Peer Name' },
+      senderDeviceId: 'device-peer',
+      sentAt: 5000,
+      tags: [
+        makeTag({ id: 'col-fe', label: 'Peer Name', description: 'Peer desc', isCollection: true, updatedAt: 5000 }),
+        makeTag({ id: 'tag-new', label: 'signals', description: 'Angular signals' }),
+        makeTag({ id: 'tag-blocked', label: 'unwanted' }),
+      ],
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-1',
+          title: 'Updated Title',
+          // Peer removed tag-keep, added tag-new, and still carries tag-blocked
+          tagIds: ['col-fe', 'tag-new', 'tag-blocked'],
+          updatedAt: 5000,
+        }),
+        // Out-of-scope bookmark lacking col-fe must be rejected
+        makeBookmark({ id: 'bm-offtopic', url: 'https://cats.example/', tagIds: ['tag-new'] }),
+      ],
+    };
+
+    const result = mergeSyncSnapshot(localState, incoming, {
+      kind: 'collection',
+      collectionId: 'col-fe',
+    });
+
+    // Personal label & description for col-fe are NEVER overwritten by peer
+    const mergedCol = result.tags.find((t) => t.id === 'col-fe')!;
+    expect(mergedCol.label).toBe('My Personal Name');
+    expect(mergedCol.description).toBe('My notes');
+
+    // New tag from peer is added locally
+    const addedTag = result.tags.find((t) => t.id === 'tag-new')!;
+    expect(addedTag.label).toBe('signals');
+    expect(addedTag.description).toBe('Angular signals');
+
+    // Bookmark keeps local tag-keep, adds tag-new, and refuses to resurrect tag-blocked
+    const mergedBm = result.bookmarks.find((b) => b.id === 'bm-1')!;
+    expect(mergedBm.tagIds).toContain('col-fe');
+    expect(mergedBm.tagIds).toContain('tag-keep');
+    expect(mergedBm.tagIds).toContain('tag-new');
+    expect(mergedBm.tagIds).not.toContain('tag-blocked');
+
+    expect(result.bookmarks.some((b) => b.id === 'bm-offtopic')).toBe(false);
+    expect(result.summary.rejectedCount).toBe(1);
+  });
+
+  it('computes human-readable review diffs with resolved tag labels and punycode detection', () => {
+    const colTag = makeTag({ id: 'col-fe', label: 'Frontend', isCollection: true });
+    const cssTag = makeTag({ id: 'tag-css', label: 'css' });
+
+    const localState = {
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-existing',
+          url: 'https://angular.dev/overview',
+          title: 'Angular Overview',
+          tagIds: ['col-fe'],
+          updatedAt: 1000,
+        }),
+      ],
+      tags: [colTag],
+    };
+
+    const incoming: SyncSnapshot = {
+      version: 2,
       scope: { kind: 'collection', collectionId: 'col-fe' },
       senderDeviceId: 'device-peer',
       sentAt: 3000,
-      collections: [
-        // Unauthorized attempt by non-owner to alter tags and shareMode
-        makeCollection({
-          id: 'col-fe',
-          tags: ['hacked'],
-          shareMode: 'readonly',
-          ownerId: 'device-peer',
+      tags: [colTag, cssTag],
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-existing',
+          url: 'https://evil.example/phish',
+          title: 'Angular Docs',
+          tagIds: ['col-fe'],
           updatedAt: 3000,
         }),
-        // Out-of-scope extra collection
-        makeCollection({ id: 'col-other', name: 'Other', tags: ['other'] }),
-      ],
-      bookmarks: [
-        // Valid collaborative addition carrying collection tag 'css'
-        makeBookmark({ id: 'bm-collab', url: 'https://open-props.style/', tags: ['css'] }),
-        // Out-of-scope bookmark lacking any collection tag -> must be rejected
-        makeBookmark({ id: 'bm-offtopic', url: 'https://cats.example/', tags: ['cats'] }),
+        makeBookmark({
+          id: 'bm-new-puny',
+          url: 'https://xn--ngular-example.com/guide/signals%20demo',
+          title: 'Lookalike',
+          tagIds: ['col-fe', 'tag-css'],
+          updatedAt: 2500,
+        }),
       ],
     };
 
-    const result = mergeSyncSnapshot(
-      localState,
-      incomingFromCollaborator,
-      { kind: 'collection', collectionId: 'col-fe' },
-      'device-owner',
-    );
-
-    // Collection definition remains protected
-    const mergedCol = result.collections.find((c) => c.id === 'col-fe')!;
-    expect(mergedCol.tags).toEqual(['angular', 'css']);
-    expect(mergedCol.shareMode).toBe('collaborative');
-    expect(mergedCol.ownerId).toBe('device-owner');
-    expect(result.collections.find((c) => c.id === 'col-other')).toBeUndefined();
-
-    // Valid collaborative bookmark accepted, off-topic bookmark rejected
-    expect(result.bookmarks.some((b) => b.id === 'bm-collab')).toBe(true);
-    expect(result.bookmarks.some((b) => b.id === 'bm-offtopic')).toBe(false);
-    expect(result.summary.bookmarksAdded).toBe(1);
-    expect(result.summary.rejectedCount).toBe(3); // mutated col + extra col + off-topic bookmark
-  });
-
-  it('enforces read-only collection mode against non-owners while still merging usage counts', () => {
-    const collection = makeCollection({
-      id: 'col-ro',
-      tags: ['angular'],
-      shareMode: 'readonly',
-      ownerId: 'device-owner',
+    const diff = computeSyncReviewDiff(localState, incoming, {
+      kind: 'collection',
+      collectionId: 'col-fe',
     });
 
-    const localState = {
+    expect(diff.items.length).toBe(2);
+
+    const changed = diff.items.find((i) => i.id === 'bm-existing')!;
+    expect(changed.kind).toBe('changed');
+    expect(changed.urlChanged).toBe(true);
+    expect(changed.previous?.url).toBe('https://angular.dev/overview');
+    expect(changed.readableHost).toBe('evil.example');
+
+    const added = diff.items.find((i) => i.id === 'bm-new-puny')!;
+    expect(added.kind).toBe('new');
+    expect(added.isPunycode).toBe(true);
+    expect(added.readablePath).toBe('/guide/signals demo');
+    expect(added.tagLabels).toEqual(['Frontend', 'css']);
+  });
+
+  it('computes deterministic scope state hashes that ignore out-of-scope bookmarks', () => {
+    const col = makeTag({ id: 'col-fe', label: 'Frontend', isCollection: true });
+    const base = {
+      bookmarks: [makeBookmark({ id: 'bm-1', tagIds: ['col-fe'], updatedAt: 1000 })],
+      tags: [col],
+    };
+    const withPrivate = {
       bookmarks: [
-        makeBookmark({
-          id: 'bm-1',
-          title: 'Original Title',
-          tags: ['angular'],
-          updatedAt: 1000,
-          usage: { 'device-owner': 2 },
-        }),
+        ...base.bookmarks,
+        makeBookmark({ id: 'bm-priv', url: 'https://bank.example/', tagIds: ['tag-priv'] }),
       ],
-      collections: [collection],
+      tags: [col, makeTag({ id: 'tag-priv', label: 'private' })],
     };
 
-    const incomingFromReader: SyncSnapshot = {
-      version: 1,
-      scope: { kind: 'collection', collectionId: 'col-ro' },
-      senderDeviceId: 'device-reader',
-      sentAt: 5000,
-      collections: [collection],
-      bookmarks: [
-        makeBookmark({
-          id: 'bm-1',
-          title: 'Tampered Title',
-          tags: ['angular'],
-          updatedAt: 5000,
-          usage: { 'device-owner': 2, 'device-reader': 4 },
-        }),
-        makeBookmark({
-          id: 'bm-unauthorized-add',
-          url: 'https://spam.example/',
-          tags: ['angular'],
-          updatedAt: 5000,
-        }),
-      ],
-    };
+    const h1 = computeScopeStateHash(base, { kind: 'collection', collectionId: 'col-fe' });
+    const h2 = computeScopeStateHash(withPrivate, { kind: 'collection', collectionId: 'col-fe' });
+    expect(h1).toBe(h2);
 
-    const result = mergeSyncSnapshot(
-      localState,
-      incomingFromReader,
-      { kind: 'collection', collectionId: 'col-ro' },
-      'device-owner',
-    );
-
-    const existing = result.bookmarks.find((b) => b.id === 'bm-1')!;
-    expect(existing.title).toBe('Original Title');
-    expect(existing.usage).toEqual({ 'device-owner': 2, 'device-reader': 4 });
-    expect(result.bookmarks.some((b) => b.id === 'bm-unauthorized-add')).toBe(false);
-    expect(result.summary.rejectedCount).toBe(2);
+    const hPersonal1 = computeScopeStateHash(base, { kind: 'personal' });
+    const hPersonal2 = computeScopeStateHash(withPrivate, { kind: 'personal' });
+    expect(hPersonal1).not.toBe(hPersonal2);
   });
 });

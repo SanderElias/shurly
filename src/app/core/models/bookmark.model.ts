@@ -3,23 +3,32 @@ export interface Bookmark {
   readonly url: string;
   readonly title: string;
   readonly description: string;
-  readonly tags: readonly string[];
+  readonly tagIds: readonly string[];
+  readonly removedTagIds: readonly string[];
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly deletedAt: number | null;
   readonly usage: Readonly<Record<string, number>>;
+  readonly createdBy?: string;
 }
 
 export interface BookmarkDraft {
   readonly url: string;
   readonly title: string;
   readonly description: string;
+  /** Human-typed tag labels (resolved to existing Tag IDs or auto-created as Tags). */
   readonly tags: readonly string[];
+  /** Human-typed collection labels (resolved to existing Collections or auto-created with isCollection=true). */
+  readonly collections?: readonly string[];
+  /** Explicit Tag/Collection IDs toggled directly. */
+  readonly collectionIds?: readonly string[];
 }
 
-export interface TagSummary {
-  readonly name: string;
-  readonly count: number;
+export interface HumanReadableUrl {
+  readonly host: string;
+  readonly path: string;
+  readonly full: string;
+  readonly isPunycode: boolean;
 }
 
 export interface UsageSummary {
@@ -79,6 +88,42 @@ export function extractHostname(url: string): string {
   }
 }
 
+/**
+ * Formats a URL for human inspection in sync review screens:
+ * separates and highlights the real hostname, decodes readable path/query text,
+ * and flags Punycode (xn--) domains to expose lookalike spoofing.
+ */
+export function formatHumanReadableUrl(rawUrl: string): HumanReadableUrl {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname;
+    const isPunycode = host
+      .split('.')
+      .some((label) => label.toLowerCase().startsWith('xn--'));
+    const rawRest = `${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}${parsed.hash}`;
+    let decodedRest = rawRest;
+    try {
+      decodedRest = decodeURIComponent(rawRest);
+    } catch {
+      decodedRest = rawRest;
+    }
+    const cleanHost = host.replace(/^www\./, '');
+    return {
+      host: cleanHost,
+      path: decodedRest,
+      full: `${cleanHost}${decodedRest}`,
+      isPunycode,
+    };
+  } catch {
+    return {
+      host: rawUrl,
+      path: '',
+      full: rawUrl,
+      isPunycode: false,
+    };
+  }
+}
+
 const OPAQUE_SEGMENT_RE =
   /^(?:\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9_-]{8,})$/;
 
@@ -86,14 +131,12 @@ function isHumanSlugSegment(segment: string): boolean {
   if (segment.length < 3) {
     return false;
   }
-  // Segments with hyphens or underscores separating words are usually readable slugs.
   const hasWordSeparators = /[-_]/.test(segment);
   if (hasWordSeparators) {
     const words = segment.split(/[-_]+/).filter(Boolean);
     const letterWords = words.filter((w) => /[a-zA-Z]{2,}/.test(w));
     return letterWords.length >= 1 && !/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(segment);
   }
-  // Single-word segments: allow plain alphabetic words, skip opaque IDs/hashes with mixed digits/case.
   if (/[0-9]/.test(segment)) {
     return false;
   }

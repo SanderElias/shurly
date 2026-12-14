@@ -19,15 +19,17 @@
 
     <div class="card-footer">
       <div class="tag-list" role="list" aria-label="Bookmark tags">
-        @for (tag of bookmark().tags; track tag) {
+        @for (tag of tags(); track tag.id) {
           <button
             type="button"
             class="chip"
-            [class.is-active]="activeTagSet().has(tag)"
-            [attr.aria-pressed]="activeTagSet().has(tag)"
+            [class.chip--collection]="tag.isCollection"
+            [class.is-active]="activeTagSet().has(tag.id)"
+            [attr.aria-pressed]="activeTagSet().has(tag.id)"
+            [title]="tag.description || (tag.isCollection ? 'Collection' : 'Tag')"
             (click)="tagSelected.emit(tag)"
           >
-            #{{ tag }}
+            {{ tag.label }}
           </button>
         }
       </div>

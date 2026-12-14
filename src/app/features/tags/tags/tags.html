@@ -1,0 +1,119 @@
+<div class="tags-page">
+  <header class="page-header">
+    <div class="header-row">
+      <div>
+        <h1>Tags</h1>
+        <p>
+          Edit tag labels and descriptions, or clean up unused tags. Renames stay personal to your
+          device.
+        </p>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn-primary btn-sm" (click)="openCreateTag()">
+          + New tag
+        </button>
+      </div>
+    </div>
+  </header>
+
+  @if (statusMessage()) {
+    <p class="notice-banner" role="status" aria-live="polite">{{ statusMessage() }}</p>
+  }
+
+  <div class="toolbar">
+    <div class="search-wrap">
+      <label class="sr-only" for="tags-search">Filter tags</label>
+      <input
+        id="tags-search"
+        type="search"
+        placeholder="Search tags or descriptions..."
+        [value]="searchQuery()"
+        (input)="onSearchInput($event)"
+      />
+    </div>
+    <span class="toolbar-count">
+      {{ filteredTags().length }} {{ filteredTags().length === 1 ? 'tag' : 'tags' }}
+    </span>
+  </div>
+
+  @if (!store.ready()) {
+    <p class="empty-state card">Loading your tags...</p>
+  } @else if (filteredTags().length === 0) {
+    <div class="empty-state card">
+      @if (store.regularTags().length === 0) {
+        <h2>No tags yet</h2>
+        <p>Tags appear automatically as you save links, or you can create them here upfront.</p>
+        <div class="empty-actions">
+          <button type="button" class="btn-primary btn-sm" (click)="openCreateTag()">
+            Create your first tag
+          </button>
+        </div>
+      } @else {
+        <h2>No matching tags</h2>
+        <p>Try a different search query.</p>
+        <div class="empty-actions">
+          <button type="button" class="btn-ghost btn-sm" (click)="searchQuery.set('')">
+            Clear search
+          </button>
+        </div>
+      }
+    </div>
+  } @else {
+    <ul class="tag-list-grid">
+      @for (tag of filteredTags(); track tag.id) {
+        @let count = store.tagBookmarkCounts().get(tag.id) ?? 0;
+        <li class="card tag-row">
+          <div class="tag-main">
+            <div class="tag-title-row">
+              <strong class="tag-label">{{ tag.label }}</strong>
+              <span class="badge">{{ count }} {{ count === 1 ? 'link' : 'links' }}</span>
+            </div>
+            @if (tag.description) {
+              <p class="tag-description">{{ tag.description }}</p>
+            } @else {
+              <p class="tag-description is-empty">No description</p>
+            }
+          </div>
+
+          <div class="tag-actions">
+            <button
+              type="button"
+              class="btn-ghost btn-sm"
+              [attr.aria-label]="'Edit ' + tag.label"
+              (click)="openEditTag(tag)"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              class="btn-danger btn-sm"
+              [attr.aria-label]="'Delete ' + tag.label"
+              (click)="handleDeleteTag(tag)"
+            >
+              Delete
+            </button>
+          </div>
+        </li>
+      }
+    </ul>
+  }
+</div>
+
+@if (modalOpen()) {
+  <div class="modal-backdrop" role="presentation" (click)="closeModal()">
+    <div
+      class="modal-panel card"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Tag editor"
+      (click)="$event.stopPropagation()"
+    >
+      <app-collection-editor
+        [editingTag]="editingTag()"
+        [defaultIsCollection]="false"
+        (saved)="handleSaveTag($event)"
+        (cancelled)="closeModal()"
+      />
+    </div>
+  </div>
+}

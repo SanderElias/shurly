@@ -8,6 +8,11 @@ export const routes: Routes = [
       import('./features/library/library/library').then((m) => m.Library),
   },
   {
+    path: 'tags',
+    title: 'ShURLy — Tags',
+    loadComponent: () => import('./features/tags/tags/tags').then((m) => m.TagsPage),
+  },
+  {
     path: 'sync',
     title: 'ShURLy — P2P Sync & Sharing',
     loadComponent: () => import('./features/sync/sync/sync').then((m) => m.SyncPage),

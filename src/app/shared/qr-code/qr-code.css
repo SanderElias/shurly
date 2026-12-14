@@ -1,0 +1,39 @@
+:host {
+  display: inline-block;
+}
+
+.qr-frame {
+  position: relative;
+  margin: 0;
+  inline-size: min(12rem, 100%);
+  aspect-ratio: 1;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--border-subtle);
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: var(--shadow-1);
+}
+
+.qr-svg {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.qr-logo {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  padding: 2px;
+  border-radius: 22%;
+  background: #ffffff;
+}
+
+.qr-logo img {
+  display: block;
+  inline-size: 86%;
+  block-size: 86%;
+}

@@ -16,6 +16,12 @@
       "url": "url"
     }
   },
+  "protocol_handlers": [
+    {
+      "protocol": "web+shurly",
+      "url": "./share-target?protocol=%s"
+    }
+  ],
   "icons": [
     {
       "src": "icons/icon.svg",

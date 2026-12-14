@@ -4,8 +4,10 @@ import { FormField, form, submit, validate } from '@angular/forms/signals';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { parseNetscapeBookmarksHtml } from '../../../core/bookmark-importer';
 import { LibraryStore } from '../../../core/library-store';
-import { LibraryBackup } from '../../../core/models/library-backup.model';
+import { AnyLibraryBackup } from '../../../core/models/library-backup.model';
 import { PageTitleFetcher } from '../../../core/page-title-fetcher';
+import { SHURLY_PROTOCOL_SCHEME } from '../../../core/protocol-handler';
+import { PwaInstallService } from '../../../core/pwa-install';
 import { SettingsStore, isValidTitleEndpoint } from '../../../core/settings-store';
 
 @Component({
@@ -17,10 +19,14 @@ import { SettingsStore, isValidTitleEndpoint } from '../../../core/settings-stor
 export class Tools {
   protected readonly store = inject(LibraryStore);
   protected readonly settings = inject(SettingsStore);
+  protected readonly pwaInstall = inject(PwaInstallService);
   private readonly titleFetcher = inject(PageTitleFetcher);
   private readonly doc = inject(DOCUMENT);
   private readonly sanitizer = inject(DomSanitizer);
 
+  protected readonly installMessage = signal('');
+  protected readonly protocolMessage = signal('');
+  protected readonly protocolError = signal('');
   protected readonly htmlImportMessage = signal('');
   protected readonly htmlImportError = signal('');
   protected readonly backupMessage = signal('');
@@ -45,6 +51,10 @@ export class Tools {
           },
     );
   });
+
+  protected readonly canRegisterProtocol = computed(
+    () => typeof globalThis.navigator?.registerProtocolHandler === 'function',
+  );
 
   protected readonly bookmarkletCode = computed(() => {
     const base = this.doc.location?.origin || 'https://shurly.selias.dev';
@@ -118,12 +128,42 @@ export class Tools {
     }
   }
 
-  protected async copyBookmarklet(): Promise<void> {
-    await this.copyToClipboard(this.bookmarkletCode(), 'Bookmarklet code copied.');
+  protected async installApp(): Promise<void> {
+    this.installMessage.set('');
+    const outcome = await this.pwaInstall.promptInstall();
+    if (outcome === 'accepted') {
+      this.installMessage.set('ShURLy is being installed on this device.');
+    } else if (outcome === 'dismissed') {
+      this.installMessage.set('Install dismissed — you can install anytime from your browser menu.');
+    }
   }
 
-  protected async copyDeviceId(): Promise<void> {
-    await this.copyToClipboard(this.store.deviceId(), 'Device ID copied.');
+  protected registerProtocolHandler(): void {
+    this.protocolMessage.set('');
+    this.protocolError.set('');
+    if (typeof globalThis.navigator?.registerProtocolHandler !== 'function') {
+      this.protocolError.set('This browser does not support custom web protocol handlers.');
+      return;
+    }
+
+    try {
+      const origin = this.doc.location?.origin || 'https://shurly.selias.dev';
+      globalThis.navigator.registerProtocolHandler(
+        SHURLY_PROTOCOL_SCHEME,
+        `${origin}/share-target?protocol=%s`,
+      );
+      this.protocolMessage.set(
+        `Registered ${SHURLY_PROTOCOL_SCHEME}:// links to open in ShURLy.`,
+      );
+    } catch (err) {
+      this.protocolError.set(
+        err instanceof Error ? err.message : `Could not register ${SHURLY_PROTOCOL_SCHEME}://.`,
+      );
+    }
+  }
+
+  protected async copyBookmarklet(): Promise<void> {
+    await this.copyToClipboard(this.bookmarkletCode(), 'Bookmarklet code copied.');
   }
 
   protected async onHtmlFileSelected(event: Event): Promise<void> {
@@ -187,10 +227,10 @@ export class Tools {
 
     try {
       const raw = await file.text();
-      const parsed = JSON.parse(raw) as LibraryBackup;
+      const parsed = JSON.parse(raw) as AnyLibraryBackup;
       const result = await this.store.importBackup(parsed);
       this.backupMessage.set(
-        `Merged ${result.bookmarksMerged} bookmarks and ${result.collectionsMerged} collections.`,
+        `Merged ${result.bookmarksMerged} bookmarks and ${result.tagsMerged} tags.`,
       );
     } catch (err) {
       this.backupError.set(

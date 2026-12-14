@@ -4,7 +4,8 @@
       heading="Save shared link"
       submitLabel="Save to library"
       [initialDraft]="initialDraft()"
-      [availableTags]="availableTagNames()"
+      [availableTags]="availableTagLabels()"
+      [collections]="store.collections()"
       (saved)="handleSave($event)"
       (cancelled)="handleCancel()"
     />

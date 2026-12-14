@@ -43,6 +43,26 @@
   font-size: var(--font-size-3);
 }
 
+.tool-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.install-steps {
+  margin: 0;
+  padding-inline-start: var(--size-4);
+  display: grid;
+  gap: var(--size-1);
+  color: var(--text-2);
+  font-size: var(--font-size-0);
+}
+
+.install-steps strong {
+  color: var(--text-1);
+}
+
 .tool-card p {
   margin: 0;
   color: var(--text-2);
@@ -63,30 +83,4 @@
   color: var(--success);
   font-size: var(--font-size-0);
   font-weight: var(--font-weight-6);
-}
-
-.device-box {
-  display: grid;
-  gap: var(--size-1);
-  padding: var(--size-3);
-  border-radius: var(--radius-control);
-  background: var(--surface-2);
-}
-
-.device-label {
-  font-size: var(--font-size-0);
-  color: var(--text-2);
-}
-
-.device-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--size-2);
-  flex-wrap: wrap;
-}
-
-.device-row code {
-  font-size: var(--font-size-0);
-  word-break: break-all;
 }

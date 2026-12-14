@@ -4,15 +4,15 @@
       <div>
         <h1 id="sync-heading">P2P Sync &amp; Sharing</h1>
         <p>
-          Sync your full library across your own devices or share a collection directly
-          browser-to-browser—zero servers, zero accounts.
+          Open an encrypted room for your own devices (automatic merge) or a group meeting
+          (review incoming links before merging).
         </p>
       </div>
       <div class="header-badges">
         <span class="badge">{{ session.transportLabel() }}</span>
         <span
           class="badge"
-          [class.badge--brand]="session.connected() || session.status() === 'synced'"
+          [class.badge--brand]="session.isRoomActive() || session.status() === 'synced'"
         >
           {{ statusLabel() }}
         </span>
@@ -28,55 +28,70 @@
     <p class="error-banner" role="alert">{{ session.error() }}</p>
   }
 
-  <div class="mode-tabs" role="tablist" aria-label="Sync role">
-    <button
-      type="button"
-      role="tab"
-      class="tab-btn"
-      [class.is-active]="activeTab() === 'host'"
-      [attr.aria-selected]="activeTab() === 'host'"
-      (click)="selectTab('host')"
-    >
-      Start a sync (Host)
-    </button>
-    <button
-      type="button"
-      role="tab"
-      class="tab-btn"
-      [class.is-active]="activeTab() === 'join'"
-      [attr.aria-selected]="activeTab() === 'join'"
-      (click)="selectTab('join')"
-    >
-      Join with invite code (Peer)
-    </button>
-  </div>
-
-  @if (session.status() === 'synced' || session.status() === 'syncing') {
+  @if (session.isRoomActive() || session.status() === 'synced') {
     <article class="card summary-card" aria-live="polite">
       <div class="summary-header">
         <div>
-          <h2>
-            @if (session.status() === 'syncing') {
-              Syncing directly with peer...
+          <h2>{{ activeScopeTitle() }}</h2>
+          <p class="summary-scope">
+            @if (session.isRoomActive()) {
+              {{ session.peerCount() }}
+              {{ session.peerCount() === 1 ? 'other peer' : 'other peers' }} in room ·
+              {{ session.burstsCompleted() }}
+              {{ session.burstsCompleted() === 1 ? 'burst sync' : 'burst syncs' }} completed
             } @else {
-              Sync complete
+              Burst sync complete (connection closed)
             }
-          </h2>
-          <p class="summary-scope">{{ activeScopeTitle() }}</p>
+          </p>
         </div>
-        @if (session.connected()) {
-          <span class="badge badge--brand">Live WebRTC channel</span>
-        }
+        <div class="action-row">
+          <a routerLink="/" class="btn btn-sm">Open library</a>
+          <button type="button" class="btn-danger btn-sm" (click)="endSession()">
+            {{ session.isRoomActive() ? 'End session' : 'Start another sync' }}
+          </button>
+        </div>
       </div>
 
-      @if (session.scope()?.kind === 'collection') {
-        <p class="privacy-note">
-          Collection-only scope: private bookmarks outside this collection’s tags never leave your
-          device.
-        </p>
+      @if (session.inviteUrl(); as url) {
+        <div class="invite-share">
+          <app-qr-code [value]="url" label="QR code for ShURLy sync room invite link" />
+
+          <div class="invite-details">
+            <div class="field-group">
+              <label for="invite-link-input">
+                Room invite link (scan on your phone or share with participants)
+              </label>
+              <input
+                id="invite-link-input"
+                type="url"
+                class="code-box"
+                readonly
+                [value]="url"
+              />
+              <p class="field-hint">
+                Keep this page open while others join. Each peer connects in a short WebRTC burst
+                and closes immediately after—leaving this page closes the room.
+              </p>
+            </div>
+
+            <div class="action-row">
+              <button type="button" class="btn-primary btn-sm" (click)="copyInviteLink()">
+                Copy invite link
+              </button>
+              <button type="button" class="btn-ghost btn-sm" (click)="copyInviteCode()">
+                Copy code
+              </button>
+              @if (canNativeShare()) {
+                <button type="button" class="btn-sm" (click)="shareInviteLink()">
+                  Share link...
+                </button>
+              }
+            </div>
+          </div>
+        </div>
       }
 
-      @if (session.lastSummary(); as summary) {
+      @if (!session.isCollectionScope() && session.lastSummary(); as summary) {
         <dl class="stats-grid">
           <div class="stat-item">
             <dt>Bookmarks added</dt>
@@ -91,251 +106,357 @@
             <dd>{{ summary.bookmarksDeleted }}</dd>
           </div>
           <div class="stat-item">
-            <dt>Collections synced</dt>
-            <dd>{{ summary.collectionsAdded + summary.collectionsUpdated }}</dd>
-          </div>
-          <div class="stat-item">
-            <dt>Sent to peer</dt>
-            <dd>{{ summary.sentBookmarks }} links</dd>
+            <dt>Tags synced</dt>
+            <dd>{{ summary.tagsAdded + summary.tagsUpdated }}</dd>
           </div>
         </dl>
+      }
+    </article>
 
-        @if (summary.rejectedCount > 0) {
+    @if (session.isCollectionScope()) {
+      <article class="card review-card" aria-labelledby="review-heading">
+        <div class="summary-header">
+          <div>
+            <h2 id="review-heading">
+              Incoming links to review ({{ session.pendingChanges().length }})
+            </h2>
+            <p class="step-help">
+              Everything starts unchecked. Pick the links you trust and click
+              <strong>Merge</strong>—this list updates automatically as new participants join.
+            </p>
+          </div>
+
+          @if (session.pendingChanges().length > 0 || session.needsCollectionSave()) {
+            <div class="action-row">
+              @if (session.pendingChanges().length > 0) {
+                <button type="button" class="btn-ghost btn-sm" (click)="toggleCheckAll()">
+                  {{ selectionCycleLabel() }}
+                </button>
+              }
+              <button
+                type="button"
+                class="btn-primary btn-sm"
+                [disabled]="session.selectedCount() === 0 && !session.needsCollectionSave()"
+                (click)="mergeSelected()"
+              >
+                @if (session.selectedCount() > 0) {
+                  Merge selected ({{ session.selectedCount() }})
+                } @else {
+                  Save collection
+                }
+              </button>
+            </div>
+          }
+        </div>
+
+        @if (session.rejectedChangesCount() > 0) {
           <p class="field-hint">
-            Governance rules enforced: ignored {{ summary.rejectedCount }} out-of-scope or
-            unauthorized change(s).
+            Governance enforced: ignored {{ session.rejectedChangesCount() }} out-of-scope or
+            unauthorized item(s).
           </p>
+        }
+
+        @if (session.pendingChanges().length === 0) {
+          <p class="privacy-note">
+            @if (session.needsCollectionSave()) {
+              Ready to save this shared collection locally. Waiting for peers to share links, or
+              click <strong>Save collection</strong> now.
+            } @else if (session.lastSummary()) {
+              All reviewed links merged! Stay on this page to receive updates from any new
+              participants, or click <strong>End session</strong>.
+            } @else {
+              No new or changed links from peers yet. As participants open your invite link, their
+              links will appear here for review.
+            }
+          </p>
+        } @else {
+          <ul class="review-list">
+            @for (item of session.pendingChanges(); track item.id) {
+              <li>
+                <label
+                  class="review-item"
+                  [class.is-changed]="item.kind === 'changed'"
+                  [class.is-deleted]="item.kind === 'deleted'"
+                >
+                  <input
+                    type="checkbox"
+                    [checked]="session.selectedChangeIds().has(item.id)"
+                    (change)="session.toggleChangeSelection(item.id)"
+                  />
+
+                  <div class="review-item-body">
+                    <div class="review-item-top">
+                      <span
+                        class="badge"
+                        [class.badge--brand]="item.kind === 'new'"
+                        [class.badge--changed]="item.kind === 'changed'"
+                        [class.badge--danger]="item.kind === 'deleted'"
+                      >
+                        {{
+                          item.kind === 'new'
+                            ? 'New'
+                            : item.kind === 'changed'
+                              ? 'Changed'
+                              : 'Removed'
+                        }}
+                      </span>
+                      @if (item.isPunycode) {
+                        <span class="badge badge--danger">Punycode domain</span>
+                      }
+                      <strong class="review-title">{{ item.bookmark.title }}</strong>
+                    </div>
+
+                    <p class="readable-url">
+                      <span class="url-host">{{ item.readableHost }}</span
+                      ><span class="url-path">{{ item.readablePath }}</span>
+                    </p>
+
+                    @if (item.kind === 'changed' && item.previous) {
+                      @if (item.urlChanged) {
+                        <p class="diff-line">Previous URL: {{ item.previous.url }}</p>
+                      }
+                      @if (item.titleChanged) {
+                        <p class="diff-line">Previous title: {{ item.previous.title }}</p>
+                      }
+                    }
+
+                    @if (item.tagLabels.length > 0) {
+                      <div class="tag-list">
+                        @for (label of item.tagLabels; track label) {
+                          <span class="badge">{{ label }}</span>
+                        }
+                      </div>
+                    }
+                  </div>
+                </label>
+              </li>
+            }
+          </ul>
+        }
+      </article>
+    }
+  } @else {
+    <article class="card step-card">
+      <div class="step-heading">
+        <span class="step-number">1</span>
+        <h2>Choose what to sync or share</h2>
+      </div>
+
+      <fieldset class="scope-fieldset">
+        <legend class="sr-only">Sync scope</legend>
+
+        <label class="scope-option" [class.is-selected]="hostScopeKind() === 'personal'">
+          <input
+            type="radio"
+            name="hostScope"
+            value="personal"
+            [checked]="hostScopeKind() === 'personal'"
+            (change)="setHostScopeKind('personal')"
+          />
+          <div>
+            <strong>Personal library (All your devices)</strong>
+            <p>
+              Unsupervised many-to-many burst sync across every device that opens the room link
+              ({{ store.bookmarks().length }} links, {{ store.tags().length }} tags).
+            </p>
+          </div>
+        </label>
+
+        <label class="scope-option" [class.is-selected]="hostScopeKind() === 'collection'">
+          <input
+            type="radio"
+            name="hostScope"
+            value="collection"
+            [checked]="hostScopeKind() === 'collection'"
+            (change)="setHostScopeKind('collection')"
+          />
+          <div>
+            <strong>Share a collection (1-to-1 or group meeting)</strong>
+            <p>
+              Only shares links carrying this collection’s tag. Incoming new and changed links
+              appear in a review checklist before merging.
+            </p>
+          </div>
+        </label>
+      </fieldset>
+
+      @if (hostScopeKind() === 'collection') {
+        @if (store.collections().length === 0) {
+          <p class="field-hint">
+            You don’t have any collections yet.
+            <a routerLink="/">Create a collection in your library</a> first to share it.
+          </p>
+        } @else {
+          <div class="field-group">
+            <label for="collection-select">Collection to share</label>
+            <select
+              id="collection-select"
+              [value]="selectedCollection()?.id ?? ''"
+              (change)="onCollectionChange($event)"
+            >
+              @for (collection of store.collections(); track collection.id) {
+                <option [value]="collection.id">
+                  {{ collection.label }} ({{ store.tagBookmarkCounts().get(collection.id) ?? 0 }}
+                  links)
+                </option>
+              }
+            </select>
+          </div>
+
+          @if (selectedCollection(); as col) {
+            <div class="collection-preview">
+              <div class="collection-preview-row">
+                <span class="badge badge--brand">Equal peers</span>
+                <span class="field-hint">
+                  Only links tagged with <strong>{{ col.label }}</strong> leave your device. Peers
+                  can rename it locally without changing yours, and all other tags on shared links
+                  sync add-only.
+                </span>
+              </div>
+              @if (col.description) {
+                <p class="field-hint">{{ col.description }}</p>
+              }
+            </div>
+          }
         }
       }
 
       <div class="action-row">
-        @if (session.connected()) {
-          <button
-            type="button"
-            class="btn-primary btn-sm"
-            [disabled]="session.status() === 'syncing'"
-            (click)="syncAgain()"
-          >
-            Sync again
-          </button>
-        }
-        <a routerLink="/" class="btn btn-sm">Open library</a>
-        <button type="button" class="btn-ghost btn-sm" (click)="startOver()">
-          {{ session.connected() ? 'Disconnect' : 'Start another sync' }}
+        <button
+          type="button"
+          class="btn-primary"
+          [disabled]="!canStartSession()"
+          (click)="startSyncSession()"
+        >
+          {{ session.status() === 'creating-offer' ? 'Opening encrypted room...' : 'Start sync session' }}
         </button>
       </div>
     </article>
+
+    <article class="card step-card" aria-labelledby="join-room-heading">
+      <div class="step-heading">
+        <h2 id="join-room-heading">Join an existing room</h2>
+      </div>
+      <p class="step-help">
+        Paste a room code or an invite link from any ShURLy domain (including localhost or another
+        self-hosted instance).
+      </p>
+      <form class="field-group" (submit)="joinByInviteInput($event)" novalidate>
+        <label for="join-invite-input">Invite link or room code</label>
+        <input
+          id="join-invite-input"
+          type="text"
+          class="code-box"
+          placeholder="Paste https://.../sync#invite=... or room code"
+          [value]="joinInviteInput()"
+          (input)="onJoinInviteInput($event)"
+        />
+        @if (joinInviteError()) {
+          <p class="field-error" role="alert">{{ joinInviteError() }}</p>
+        }
+        <div class="action-row">
+          <button
+            type="submit"
+            class="btn-primary btn-sm"
+            [disabled]="!joinInviteInput().trim()"
+          >
+            Join room
+          </button>
+        </div>
+      </form>
+    </article>
   }
 
-  @if (activeTab() === 'host' && session.status() !== 'synced' && session.status() !== 'syncing') {
-    <div class="workflow-grid">
-      <article class="card step-card">
-        <div class="step-heading">
-          <span class="step-number">1</span>
-          <h2>Choose what to sync</h2>
-        </div>
+  <details class="card fallback-details" [open]="session.localCode().length > 0">
+    <summary>Advanced: Zero-relay manual code exchange (Option A fallback)</summary>
 
-        <fieldset class="scope-fieldset">
-          <legend class="sr-only">Sync scope</legend>
+    <div class="fallback-body">
+      <p class="step-help">
+        Use manual codes only if you’re on an offline LAN without access to public MQTT relays.
+      </p>
 
-          <label class="scope-option" [class.is-selected]="hostScopeKind() === 'personal'">
-            <input
-              type="radio"
-              name="hostScope"
-              value="personal"
-              [checked]="hostScopeKind() === 'personal'"
-              (change)="setHostScopeKind('personal')"
-            />
-            <div>
-              <strong>Personal library (Your own devices)</strong>
-              <p>
-                Syncs all {{ store.bookmarks().length }} bookmarks,
-                {{ store.collections().length }} collections, deletions, and usage counters.
-              </p>
-            </div>
-          </label>
+      <div class="mode-tabs" role="tablist" aria-label="Manual sync role">
+        <button
+          type="button"
+          role="tab"
+          class="tab-btn"
+          [class.is-active]="manualTab() === 'host'"
+          [attr.aria-selected]="manualTab() === 'host'"
+          (click)="selectManualTab('host')"
+        >
+          Host (Create code)
+        </button>
+        <button
+          type="button"
+          role="tab"
+          class="tab-btn"
+          [class.is-active]="manualTab() === 'join'"
+          [attr.aria-selected]="manualTab() === 'join'"
+          (click)="selectManualTab('join')"
+        >
+          Peer (Paste code)
+        </button>
+      </div>
 
-          <label class="scope-option" [class.is-selected]="hostScopeKind() === 'collection'">
-            <input
-              type="radio"
-              name="hostScope"
-              value="collection"
-              [checked]="hostScopeKind() === 'collection'"
-              (change)="setHostScopeKind('collection')"
-            />
-            <div>
-              <strong>Share a named collection</strong>
-              <p>
-                Only shares bookmarks matching the collection’s tags—your private bookmarks stay
-                isolated on this device.
-              </p>
-            </div>
-          </label>
-        </fieldset>
-
-        @if (hostScopeKind() === 'collection') {
-          @if (store.collections().length === 0) {
-            <p class="field-hint">
-              You don’t have any collections yet.
-              <a routerLink="/">Create a collection in your library</a> first to share it.
-            </p>
-          } @else {
-            <div class="field-group">
-              <label for="collection-select">Collection to share</label>
-              <select
-                id="collection-select"
-                [value]="selectedCollection()?.id ?? ''"
-                (change)="onCollectionChange($event)"
-              >
-                @for (collection of store.collections(); track collection.id) {
-                  <option [value]="collection.id">
-                    {{ collection.name }} ({{
-                      collection.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only'
-                    }}
-                    · {{ store.collectionBookmarkCounts().get(collection.id) ?? 0 }} links)
-                  </option>
-                }
-              </select>
-            </div>
-
-            @if (selectedCollection(); as col) {
-              <div class="collection-preview">
-                <div class="collection-preview-row">
-                  <span
-                    class="badge"
-                    [class.badge--collab]="col.shareMode === 'collaborative'"
-                    [class.badge--readonly]="col.shareMode === 'readonly'"
-                  >
-                    {{ col.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only' }}
-                  </span>
-                  <span class="field-hint">
-                    @if (col.shareMode === 'collaborative') {
-                      Peers can contribute links carrying at least one tag below. Only the creator
-                      can change tag rules.
-                    } @else {
-                      Peers receive your curated links but cannot add or edit links in your
-                      collection.
-                    }
-                  </span>
-                </div>
-                <div class="tag-list">
-                  @for (tag of col.tags; track tag) {
-                    <span class="badge">#{{ tag }}</span>
-                  }
-                </div>
-              </div>
-            }
-          }
-        }
-
+      @if (manualTab() === 'host') {
         <div class="action-row">
           <button
             type="button"
-            class="btn-primary"
-            [disabled]="!canCreateHostOffer()"
-            (click)="createInvite()"
+            class="btn-sm"
+            [disabled]="!canStartSession()"
+            (click)="createManualOffer()"
           >
-            @if (session.status() === 'creating-offer') {
-              Gathering connection info...
-            } @else if (session.localCode()) {
-              Regenerate invite code
-            } @else {
-              Create invite code
-            }
+            Create manual invite code
           </button>
-
-          @if (session.status() !== 'idle') {
-            <button type="button" class="btn-ghost btn-sm" (click)="startOver()">Reset</button>
-          }
         </div>
-      </article>
 
-      @if (session.role() === 'host' && session.localCode()) {
-        <article class="card step-card">
-          <div class="step-heading">
-            <span class="step-number">2</span>
-            <h2>Send invite code to peer</h2>
-          </div>
-          <p class="step-help">
-            Copy this one-time code and send it to your other device or friend (chat, email, AirDrop,
-            etc.). Keep this tab open until they send back a reply code.
-          </p>
-
+        @if (session.role() === 'host' && session.localCode()) {
           <div class="field-group">
-            <label for="host-offer-code">Your invite code</label>
+            <label for="host-offer-code">Manual invite code</label>
             <textarea
               id="host-offer-code"
               class="code-box"
-              rows="4"
+              rows="3"
               readonly
               [value]="session.localCode()"
             ></textarea>
-            <p class="field-hint">{{ session.localCode().length }} characters (compressed WebRTC SDP)</p>
           </div>
-
           <div class="action-row">
-            <button type="button" class="btn-primary btn-sm" (click)="copyLocalCode()">
-              Copy invite code
+            <button type="button" class="btn-primary btn-sm" (click)="copyManualCode()">
+              Copy code
             </button>
           </div>
-        </article>
-
-        <article class="card step-card">
-          <div class="step-heading">
-            <span class="step-number">3</span>
-            <h2>Paste peer’s reply code</h2>
-          </div>
-          <p class="step-help">
-            Once your peer accepts the invite on their Sync page, paste their reply code below to
-            open the direct P2P channel.
-          </p>
 
           <div class="field-group">
-            <label for="host-answer-input">Peer reply code</label>
+            <label for="host-answer-input">Paste peer’s reply code</label>
             <textarea
               id="host-answer-input"
               class="code-box"
-              rows="4"
-              placeholder="Paste shurly1:... reply code here"
+              rows="3"
+              placeholder="Paste shurly1:... reply code"
               [value]="answerInput()"
               (input)="onAnswerInput($event)"
             ></textarea>
           </div>
-
           <div class="action-row">
             <button
               type="button"
-              class="btn-primary"
-              [disabled]="!answerInput().trim() || session.status() === 'connecting'"
-              (click)="connectWithAnswer()"
+              class="btn-primary btn-sm"
+              [disabled]="!answerInput().trim()"
+              (click)="connectWithManualAnswer()"
             >
-              {{ session.status() === 'connecting' ? 'Connecting...' : 'Connect & sync' }}
+              Connect &amp; sync
             </button>
           </div>
-        </article>
-      }
-    </div>
-  }
-
-  @if (activeTab() === 'join' && session.status() !== 'synced' && session.status() !== 'syncing') {
-    <div class="workflow-grid">
-      <article class="card step-card">
-        <div class="step-heading">
-          <span class="step-number">1</span>
-          <h2>Paste invite code from host</h2>
-        </div>
-        <p class="step-help">
-          Paste the <code>shurly1:...</code> invite code generated by the host device. You’ll see
-          whether it’s a personal sync or a shared collection before connecting.
-        </p>
-
+        }
+      } @else {
         <div class="field-group">
-          <label for="join-offer-input">Host invite code</label>
+          <label for="join-offer-input">Host manual invite code</label>
           <textarea
             id="join-offer-input"
             class="code-box"
-            rows="4"
-            placeholder="Paste shurly1:... invite code here"
+            rows="3"
+            placeholder="Paste shurly1:... invite code"
             [value]="offerInput()"
             (input)="onOfferInput($event)"
           ></textarea>
@@ -343,22 +464,11 @@
 
         @if (offerPreview(); as preview) {
           <div class="preview-box" role="status">
-            <strong>Detected invite:</strong>
+            <strong>Detected:</strong>
             @if (preview.scope.kind === 'personal') {
-              <span>Personal Library Sync (all bookmarks &amp; collections)</span>
+              <span>Personal Library Sync</span>
             } @else {
-              <span>
-                Collection “{{ preview.scope.collectionName || preview.scope.collectionId }}”
-                @if (preview.scope.shareMode) {
-                  <span
-                    class="badge"
-                    [class.badge--collab]="preview.scope.shareMode === 'collaborative'"
-                    [class.badge--readonly]="preview.scope.shareMode === 'readonly'"
-                  >
-                    {{ preview.scope.shareMode === 'collaborative' ? 'Collaborative' : 'Read-only' }}
-                  </span>
-                }
-              </span>
+              <span>Collection “{{ preview.scope.collectionLabel || preview.scope.collectionId }}”</span>
             }
           </div>
         }
@@ -366,73 +476,32 @@
         <div class="action-row">
           <button
             type="button"
-            class="btn-primary"
-            [disabled]="!offerInput().trim() || session.status() === 'creating-answer'"
-            (click)="acceptInvite()"
+            class="btn-primary btn-sm"
+            [disabled]="!offerInput().trim()"
+            (click)="acceptManualOffer()"
           >
-            {{
-              session.status() === 'creating-answer'
-                ? 'Creating reply code...'
-                : 'Accept invite & create reply'
-            }}
+            Create reply code
           </button>
-          @if (session.status() !== 'idle') {
-            <button type="button" class="btn-ghost btn-sm" (click)="startOver()">Reset</button>
-          }
         </div>
-      </article>
 
-      @if (session.role() === 'joiner' && session.localCode()) {
-        <article class="card step-card">
-          <div class="step-heading">
-            <span class="step-number">2</span>
-            <h2>Send reply code back to host</h2>
-          </div>
-          <p class="step-help">
-            Copy this reply code back to the host. Keep this tab open—sync will start automatically
-            as soon as the host clicks <strong>Connect &amp; sync</strong>.
-          </p>
-
+        @if (session.role() === 'joiner' && session.localCode()) {
           <div class="field-group">
-            <label for="join-answer-code">Your reply code</label>
+            <label for="join-answer-code">Your reply code (send back to host)</label>
             <textarea
               id="join-answer-code"
               class="code-box"
-              rows="4"
+              rows="3"
               readonly
               [value]="session.localCode()"
             ></textarea>
-            <p class="field-hint">
-              Waiting for host connection ({{ session.localCode().length }} characters)...
-            </p>
           </div>
-
           <div class="action-row">
-            <button type="button" class="btn-primary btn-sm" (click)="copyLocalCode()">
+            <button type="button" class="btn-primary btn-sm" (click)="copyManualCode()">
               Copy reply code
             </button>
           </div>
-        </article>
+        }
       }
     </div>
-  }
-
-  <footer class="card info-footer">
-    <h2>How zero-server P2P sync works</h2>
-    <ul>
-      <li>
-        <strong>Direct browser-to-browser</strong>: Bookmarks travel over an encrypted WebRTC
-        DataChannel straight between peers—no central database ever stores your links.
-      </li>
-      <li>
-        <strong>Strict privacy isolation</strong>: Personal sync is strictly separated from
-        collection sharing. Sharing a collection only transmits links matching that collection’s
-        tags.
-      </li>
-      <li>
-        <strong>Deterministic merge</strong>: Concurrent edits resolve cleanly with timestamps,
-        tombstones for deletions, and conflict-free per-device usage counters.
-      </li>
-    </ul>
-  </footer>
+  </details>
 </section>

@@ -3,11 +3,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { LibraryStore } from '../../../core/library-store';
 import { Bookmark, BookmarkDraft } from '../../../core/models/bookmark.model';
-import {
-  Collection,
-  CollectionDraft,
-  bookmarkMatchesCollection,
-} from '../../../core/models/collection.model';
+import { Tag, TagDraft } from '../../../core/models/tag.model';
 import { BookmarkCard } from '../bookmark-card/bookmark-card';
 import { BookmarkEditor } from '../bookmark-editor/bookmark-editor';
 import { CollectionEditor } from '../collection-editor/collection-editor';
@@ -30,59 +26,74 @@ export class Library {
 
   protected readonly searchQuery = signal('');
   protected readonly selectedCollectionId = signal<string | null>(null);
-  protected readonly selectedTags = signal<string[]>([]);
+  protected readonly selectedTagIds = signal<string[]>([]);
   protected readonly statusMessage = signal('');
 
   protected readonly bookmarkModalOpen = signal(false);
   protected readonly editingBookmark = signal<Bookmark | null>(null);
   protected readonly bookmarkModalCollectionId = signal<string | null>(null);
 
-  protected readonly collectionModalOpen = signal(false);
-  protected readonly editingCollection = signal<Collection | null>(null);
+  protected readonly tagModalOpen = signal(false);
+  protected readonly editingTag = signal<Tag | null>(null);
+  protected readonly defaultModalIsCollection = signal(true);
 
-  protected readonly activeCollection = computed<Collection | null>(() => {
+  protected readonly activeCollection = computed<Tag | null>(() => {
     const id = this.selectedCollectionId();
     if (!id) {
       return null;
     }
-    return this.store.collections().find((c) => c.id === id) ?? null;
+    const tag = this.store.getTagById(id);
+    return tag?.isCollection ? tag : null;
   });
 
-  protected readonly modalCollection = computed<Collection | null>(() => {
-    const id = this.bookmarkModalCollectionId();
-    if (!id) {
+  protected readonly activeSingleRegularTag = computed<Tag | null>(() => {
+    if (this.activeCollection()) {
       return null;
     }
-    return this.store.collections().find((c) => c.id === id) ?? null;
+    const ids = this.selectedTagIds();
+    if (ids.length !== 1) {
+      return null;
+    }
+    return this.store.getTagById(ids[0]) ?? null;
   });
 
-  protected readonly availableTagNames = computed(() =>
-    this.store.allTags().map((summary) => summary.name),
+  protected readonly availableRegularTagLabels = computed(() =>
+    this.store.regularTags().map((tag) => tag.label),
   );
 
-  protected readonly selectedTagSet = computed(() => new Set(this.selectedTags()));
+  protected readonly selectedTagIdSet = computed(() => new Set(this.selectedTagIds()));
+
+  protected readonly activeFilterTagIds = computed(() => {
+    const ids = [...this.selectedTagIds()];
+    const colId = this.selectedCollectionId();
+    if (colId && !ids.includes(colId)) {
+      ids.push(colId);
+    }
+    return ids;
+  });
 
   protected readonly filteredBookmarks = computed(() => {
     let items = this.store.bookmarks();
     const collection = this.activeCollection();
 
     if (collection) {
-      items = items.filter((b) => bookmarkMatchesCollection(b, collection));
+      items = items.filter((b) => b.tagIds.includes(collection.id));
     }
 
-    const activeTags = this.selectedTags();
-    if (activeTags.length > 0) {
-      items = items.filter((b) => activeTags.every((tag) => b.tags.includes(tag)));
+    const activeTagIds = this.selectedTagIds();
+    if (activeTagIds.length > 0) {
+      items = items.filter((b) => activeTagIds.every((tagId) => b.tagIds.includes(tagId)));
     }
 
     const query = this.searchQuery().trim().toLowerCase();
     if (query) {
+      const tagMap = this.store.tagMap();
       items = items.filter(
         (b) =>
           b.title.toLowerCase().includes(query) ||
           b.url.toLowerCase().includes(query) ||
           b.description.toLowerCase().includes(query) ||
-          b.tags.some((tag) => tag.includes(query)),
+          b.tagIds.some((tid) => tagMap.get(tid)?.label.toLowerCase().includes(query)),
       );
     }
 
@@ -92,25 +103,26 @@ export class Library {
   protected readonly bookmarkEditorInitialDraft = computed<Partial<BookmarkDraft>>(() => {
     const editing = this.editingBookmark();
     if (editing) {
+      const resolved = this.store.resolveBookmarkTags(editing);
       return {
         url: editing.url,
         title: editing.title,
         description: editing.description,
-        tags: editing.tags,
+        tags: resolved.filter((t) => !t.isCollection).map((t) => t.label),
+        collectionIds: resolved.filter((t) => t.isCollection).map((t) => t.id),
       };
     }
 
-    const activeTags = this.selectedTags();
-    if (!this.modalCollection() && activeTags.length > 0) {
-      return { tags: activeTags };
-    }
+    const colId = this.bookmarkModalCollectionId();
+    const selectedRegularLabels = this.selectedTagIds()
+      .map((id) => this.store.getTagById(id))
+      .filter((t): t is Tag => Boolean(t && !t.isCollection))
+      .map((t) => t.label);
 
-    return {};
-  });
-
-  protected readonly canEditCollectionRules = computed(() => {
-    const editing = this.editingCollection();
-    return editing ? this.store.isCollectionOwner(editing) : true;
+    return {
+      tags: selectedRegularLabels,
+      collectionIds: colId ? [colId] : [],
+    };
   });
 
   constructor() {
@@ -120,7 +132,7 @@ export class Library {
         return;
       }
       if (params.get('add') === '1') {
-        this.openAddBookmark();
+        this.openAddBookmark(this.activeCollection()?.id ?? null);
         void this.router.navigate([], {
           relativeTo: this.route,
           queryParams: { add: null },
@@ -133,18 +145,26 @@ export class Library {
 
   protected selectAllBookmarks(): void {
     this.selectedCollectionId.set(null);
-    this.selectedTags.set([]);
+    this.selectedTagIds.set([]);
   }
 
   protected selectCollection(collectionId: string): void {
     this.selectedCollectionId.set(collectionId);
-    this.selectedTags.set([]);
+    this.selectedTagIds.set([]);
   }
 
-  protected toggleTagFilter(tag: string): void {
-    this.selectedTags.update((tags) =>
-      tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag],
+  protected toggleTagFilter(tagId: string): void {
+    this.selectedTagIds.update((ids) =>
+      ids.includes(tagId) ? ids.filter((id) => id !== tagId) : [...ids, tagId],
     );
+  }
+
+  protected handleCardTagClick(tag: Tag): void {
+    if (tag.isCollection) {
+      this.selectCollection(tag.id);
+    } else {
+      this.toggleTagFilter(tag.id);
+    }
   }
 
   protected onSearchInput(event: Event): void {
@@ -154,7 +174,7 @@ export class Library {
 
   protected clearFilters(): void {
     this.searchQuery.set('');
-    this.selectedTags.set([]);
+    this.selectedTagIds.set([]);
   }
 
   protected openAddBookmark(collectionId: string | null = null): void {
@@ -191,42 +211,57 @@ export class Library {
   }
 
   protected openCreateCollection(): void {
-    this.editingCollection.set(null);
-    this.collectionModalOpen.set(true);
+    this.editingTag.set(null);
+    this.defaultModalIsCollection.set(true);
+    this.tagModalOpen.set(true);
   }
 
-  protected openEditCollection(collection: Collection): void {
-    this.editingCollection.set(collection);
-    this.collectionModalOpen.set(true);
+  protected openEditTag(tag: Tag): void {
+    this.editingTag.set(tag);
+    this.defaultModalIsCollection.set(tag.isCollection);
+    this.tagModalOpen.set(true);
   }
 
-  protected async handleSaveCollection(draft: CollectionDraft): Promise<void> {
-    const editing = this.editingCollection();
+  protected async handleSaveTag(draft: TagDraft): Promise<void> {
+    const editing = this.editingTag();
     if (editing) {
-      await this.store.updateCollection(editing.id, draft);
-      this.announce(`Updated collection "${draft.name}".`);
+      const updated = await this.store.updateTag(editing.id, draft);
+      if (updated) {
+        if (this.selectedCollectionId() === updated.id && !updated.isCollection) {
+          this.selectedCollectionId.set(null);
+          this.selectedTagIds.set([updated.id]);
+        } else if (updated.isCollection && this.selectedTagIds().includes(updated.id)) {
+          this.selectedTagIds.set([]);
+          this.selectedCollectionId.set(updated.id);
+        }
+      }
+      this.announce(`Updated "${draft.label}".`);
     } else {
-      const created = await this.store.addCollection(draft);
-      this.selectedCollectionId.set(created.id);
-      this.announce(`Created collection "${created.name}".`);
+      const created = await this.store.addTag(draft);
+      if (created.isCollection) {
+        this.selectedCollectionId.set(created.id);
+        this.selectedTagIds.set([]);
+      }
+      this.announce(`Created ${created.isCollection ? 'collection' : 'tag'} "${created.label}".`);
     }
     this.closeModals();
   }
 
-  protected async handleDeleteCollection(collection: Collection): Promise<void> {
-    await this.store.deleteCollection(collection.id);
-    if (this.selectedCollectionId() === collection.id) {
+  protected async handleDeleteTag(tag: Tag): Promise<void> {
+    await this.store.deleteTag(tag.id);
+    if (this.selectedCollectionId() === tag.id) {
       this.selectedCollectionId.set(null);
     }
-    this.announce(`Deleted collection "${collection.name}".`);
+    this.selectedTagIds.update((ids) => ids.filter((id) => id !== tag.id));
+    this.announce(`Deleted ${tag.isCollection ? 'collection' : 'tag'} "${tag.label}".`);
   }
 
   protected closeModals(): void {
     this.bookmarkModalOpen.set(false);
     this.editingBookmark.set(null);
     this.bookmarkModalCollectionId.set(null);
-    this.collectionModalOpen.set(false);
-    this.editingCollection.set(null);
+    this.tagModalOpen.set(false);
+    this.editingTag.set(null);
   }
 
   private announce(message: string): void {

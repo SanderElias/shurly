@@ -68,11 +68,12 @@ function validateScope(raw: unknown): SyncScope {
     const scope: SyncScope = {
       kind: 'collection',
       collectionId: candidate['collectionId'].trim(),
-      ...(typeof candidate['collectionName'] === 'string' && candidate['collectionName'].trim()
-        ? { collectionName: candidate['collectionName'].trim() }
+      ...(typeof candidate['collectionLabel'] === 'string' && candidate['collectionLabel'].trim()
+        ? { collectionLabel: candidate['collectionLabel'].trim() }
         : {}),
-      ...(candidate['shareMode'] === 'readonly' || candidate['shareMode'] === 'collaborative'
-        ? { shareMode: candidate['shareMode'] }
+      ...(typeof candidate['collectionDescription'] === 'string' &&
+      candidate['collectionDescription'].trim()
+        ? { collectionDescription: candidate['collectionDescription'].trim() }
         : {}),
     };
     return scope;

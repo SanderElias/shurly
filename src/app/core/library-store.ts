@@ -3,23 +3,32 @@ import { IndexedDb } from './indexed-db';
 import {
   Bookmark,
   BookmarkDraft,
-  TagSummary,
   deriveTitleFromUrl,
-  normalizeTags,
   normalizeUrl,
 } from './models/bookmark.model';
+import { AnyLibraryBackup, LibraryBackup } from './models/library-backup.model';
 import {
-  Collection,
-  CollectionDraft,
-  bookmarkMatchesCollection,
-} from './models/collection.model';
-import { LibraryBackup } from './models/library-backup.model';
-import { SyncMergeSummary, SyncScope, SyncSnapshot } from './models/sync.model';
+  SyncMergeSummary,
+  SyncReviewDiff,
+  SyncScope,
+  SyncSnapshot,
+} from './models/sync.model';
 import {
+  Tag,
+  TagDraft,
+  TagWithCount,
+  normalizeTagLabel,
+  normalizeTagLookupKey,
+} from './models/tag.model';
+import {
+  computeScopeStateHash,
+  computeSyncReviewDiff,
   extractSyncSnapshot,
+  mergeBookmarkTagsAddOnly,
   mergeSyncSnapshot,
   mergeUsageCounters,
 } from './sync/sync-engine';
+import { LegacyV1Bookmark, migrateV1Data } from './v1-migration';
 
 const DEVICE_ID_META_KEY = 'deviceId';
 
@@ -35,7 +44,7 @@ export class LibraryStore {
   private readonly db = inject(IndexedDb);
 
   private readonly _rawBookmarks = signal<Bookmark[]>([]);
-  private readonly _rawCollections = signal<Collection[]>([]);
+  private readonly _rawTags = signal<Tag[]>([]);
   private readonly _deviceId = signal<string>('');
   private readonly _ready = signal<boolean>(false);
 
@@ -48,47 +57,36 @@ export class LibraryStore {
       .sort((a, b) => b.createdAt - a.createdAt),
   );
 
-  readonly collections = computed(() =>
-    this._rawCollections()
-      .filter((c) => c.deletedAt === null)
-      .sort((a, b) => a.name.localeCompare(b.name)),
+  readonly tags = computed(() =>
+    this._rawTags()
+      .filter((t) => t.deletedAt === null)
+      .sort((a, b) => a.label.localeCompare(b.label)),
   );
 
-  readonly allTags = computed<TagSummary[]>(() => {
-    const counts = new Map<string, number>();
+  readonly tagMap = computed(() => new Map(this.tags().map((t) => [t.id, t])));
 
+  readonly collections = computed(() => this.tags().filter((t) => t.isCollection));
+
+  readonly regularTags = computed(() => this.tags().filter((t) => !t.isCollection));
+
+  readonly tagBookmarkCounts = computed(() => {
+    const counts = new Map<string, number>();
+    for (const tag of this.tags()) {
+      counts.set(tag.id, 0);
+    }
     for (const bookmark of this.bookmarks()) {
-      for (const tag of bookmark.tags) {
-        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      for (const tagId of bookmark.tagIds) {
+        counts.set(tagId, (counts.get(tagId) ?? 0) + 1);
       }
-    }
-
-    for (const collection of this.collections()) {
-      for (const tag of collection.tags) {
-        if (!counts.has(tag)) {
-          counts.set(tag, 0);
-        }
-      }
-    }
-
-    return Array.from(counts.entries())
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  });
-
-  readonly collectionBookmarkCounts = computed(() => {
-    const counts = new Map<string, number>();
-    const activeBookmarks = this.bookmarks();
-    for (const collection of this.collections()) {
-      let count = 0;
-      for (const bookmark of activeBookmarks) {
-        if (bookmarkMatchesCollection(bookmark, collection)) {
-          count++;
-        }
-      }
-      counts.set(collection.id, count);
     }
     return counts;
+  });
+
+  readonly regularTagsWithCounts = computed<TagWithCount[]>(() => {
+    const counts = this.tagBookmarkCounts();
+    return this.regularTags()
+      .map((tag) => ({ tag, count: counts.get(tag.id) ?? 0 }))
+      .sort((a, b) => b.count - a.count || a.tag.label.localeCompare(b.tag.label));
   });
 
   readonly whenReady: Promise<void>;
@@ -101,13 +99,20 @@ export class LibraryStore {
     return this.bookmarks().find((b) => b.id === id);
   }
 
-  getCollectionById(id: string): Collection | undefined {
-    return this.collections().find((c) => c.id === id);
+  getTagById(id: string): Tag | undefined {
+    return this.tagMap().get(id);
   }
 
-  isCollectionOwner(collection: Collection): boolean {
-    const currentDevice = this._deviceId();
-    return currentDevice.length > 0 && collection.ownerId === currentDevice;
+  resolveBookmarkTags(bookmark: Bookmark): Tag[] {
+    const map = this.tagMap();
+    const resolved: Tag[] = [];
+    for (const id of bookmark.tagIds) {
+      const tag = map.get(id);
+      if (tag) {
+        resolved.push(tag);
+      }
+    }
+    return resolved;
   }
 
   async addBookmark(draft: BookmarkDraft): Promise<Bookmark> {
@@ -117,18 +122,30 @@ export class LibraryStore {
       throw new Error('Please enter a valid http(s) URL.');
     }
 
+    const { tagIds, createdTags } = this.resolveDraftTagIds(
+      draft.tags,
+      draft.collectionIds,
+      draft.collections,
+    );
     const now = Date.now();
     const bookmark: Bookmark = {
       id: createId(),
       url: normalizedUrl,
       title: draft.title.trim() || deriveTitleFromUrl(normalizedUrl),
       description: draft.description.trim(),
-      tags: normalizeTags(draft.tags),
+      tagIds,
+      removedTagIds: [],
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
       usage: {},
+      createdBy: this._deviceId(),
     };
+
+    if (createdTags.length > 0) {
+      this._rawTags.update((list) => [...list, ...createdTags]);
+      await this.db.putTags(createdTags);
+    }
 
     this._rawBookmarks.update((list) => [bookmark, ...list]);
     await this.db.putBookmark(bookmark);
@@ -147,14 +164,35 @@ export class LibraryStore {
       throw new Error('Please enter a valid http(s) URL.');
     }
 
+    const { tagIds: nextTagIds, createdTags } = this.resolveDraftTagIds(
+      draft.tags,
+      draft.collectionIds,
+      draft.collections,
+    );
+    const nextTagSet = new Set(nextTagIds);
+
+    // Record tags removed locally so peer sync never re-adds them; clear any tag re-added locally.
+    const nextRemovedSet = new Set(existing.removedTagIds.filter((tid) => !nextTagSet.has(tid)));
+    for (const prevTagId of existing.tagIds) {
+      if (!nextTagSet.has(prevTagId)) {
+        nextRemovedSet.add(prevTagId);
+      }
+    }
+
     const updated: Bookmark = {
       ...existing,
       url: normalizedUrl,
       title: draft.title.trim() || deriveTitleFromUrl(normalizedUrl),
       description: draft.description.trim(),
-      tags: normalizeTags(draft.tags),
+      tagIds: nextTagIds,
+      removedTagIds: Array.from(nextRemovedSet),
       updatedAt: Date.now(),
     };
+
+    if (createdTags.length > 0) {
+      this._rawTags.update((list) => [...list, ...createdTags]);
+      await this.db.putTags(createdTags);
+    }
 
     this._rawBookmarks.update((list) => list.map((b) => (b.id === id ? updated : b)));
     await this.db.putBookmark(updated);
@@ -201,84 +239,70 @@ export class LibraryStore {
     await this.db.putBookmark(updated);
   }
 
-  async addCollection(draft: CollectionDraft): Promise<Collection> {
+  async addTag(draft: TagDraft): Promise<Tag> {
     await this.whenReady;
-    const name = draft.name.trim();
-    if (!name) {
-      throw new Error('Collection name is required.');
-    }
-
-    const tags = normalizeTags(draft.tags);
-    if (tags.length === 0) {
-      throw new Error('Add at least one tag to define this collection.');
+    const label = normalizeTagLabel(draft.label);
+    if (!label) {
+      throw new Error('Label is required.');
     }
 
     const now = Date.now();
-    const collection: Collection = {
+    const tag: Tag = {
       id: createId(),
-      name,
+      label,
       description: draft.description.trim(),
-      tags,
-      shareMode: draft.shareMode,
-      ownerId: this._deviceId(),
+      isCollection: draft.isCollection,
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
     };
 
-    this._rawCollections.update((list) => [...list, collection]);
-    await this.db.putCollection(collection);
-    return collection;
+    this._rawTags.update((list) => [...list, tag]);
+    await this.db.putTag(tag);
+    return tag;
   }
 
-  async updateCollection(id: string, draft: CollectionDraft): Promise<Collection | null> {
+  async updateTag(id: string, draft: TagDraft): Promise<Tag | null> {
     await this.whenReady;
-    const existing = this._rawCollections().find((c) => c.id === id && c.deletedAt === null);
+    const existing = this._rawTags().find((t) => t.id === id && t.deletedAt === null);
     if (!existing) {
       return null;
     }
 
-    const name = draft.name.trim();
-    if (!name) {
-      throw new Error('Collection name is required.');
+    const label = normalizeTagLabel(draft.label);
+    if (!label) {
+      throw new Error('Label is required.');
     }
 
-    const isOwner = this.isCollectionOwner(existing);
-    const nextTags = isOwner ? normalizeTags(draft.tags) : existing.tags;
-    if (nextTags.length === 0) {
-      throw new Error('Add at least one tag to define this collection.');
-    }
-
-    const updated: Collection = {
+    const updated: Tag = {
       ...existing,
-      name,
+      label,
       description: draft.description.trim(),
-      tags: nextTags,
-      shareMode: isOwner ? draft.shareMode : existing.shareMode,
+      isCollection: draft.isCollection,
       updatedAt: Date.now(),
     };
 
-    this._rawCollections.update((list) => list.map((c) => (c.id === id ? updated : c)));
-    await this.db.putCollection(updated);
+    this._rawTags.update((list) => list.map((t) => (t.id === id ? updated : t)));
+    await this.db.putTag(updated);
     return updated;
   }
 
-  async deleteCollection(id: string): Promise<void> {
+  async deleteTag(id: string): Promise<void> {
     await this.whenReady;
-    const existing = this._rawCollections().find((c) => c.id === id && c.deletedAt === null);
+    const existing = this._rawTags().find((t) => t.id === id && t.deletedAt === null);
     if (!existing) {
       return;
     }
 
     const now = Date.now();
-    const tombstoned: Collection = {
+    const tombstoned: Tag = {
       ...existing,
       deletedAt: now,
       updatedAt: now,
     };
 
-    this._rawCollections.update((list) => list.map((c) => (c.id === id ? tombstoned : c)));
-    await this.db.putCollection(tombstoned);
+    this._rawTags.update((list) => list.map((t) => (t.id === id ? tombstoned : t)));
+    await this.db.putTag(tombstoned);
   }
 
   async importBookmarkDrafts(
@@ -287,6 +311,15 @@ export class LibraryStore {
     await this.whenReady;
     const existingUrls = new Set(this.bookmarks().map((b) => b.url));
     const toInsert: Bookmark[] = [];
+    const createdTags: Tag[] = [];
+    const labelIndex = new Map<string, Tag>();
+    for (const tag of this.tags()) {
+      const key = normalizeTagLookupKey(tag.label);
+      if (!labelIndex.has(key)) {
+        labelIndex.set(key, tag);
+      }
+    }
+
     let skipped = 0;
     const baseTime = Date.now();
 
@@ -299,17 +332,51 @@ export class LibraryStore {
       }
       existingUrls.add(normalizedUrl);
       const stamp = baseTime + i;
+
+      const tagIds: string[] = [];
+      const seenIds = new Set<string>();
+      for (const rawLabel of draft.tags) {
+        const label = normalizeTagLabel(rawLabel);
+        if (!label) continue;
+        const key = label.toLowerCase();
+        let tag = labelIndex.get(key);
+        if (!tag) {
+          tag = {
+            id: createId(),
+            label,
+            description: '',
+            isCollection: false,
+            createdAt: stamp,
+            updatedAt: stamp,
+            deletedAt: null,
+          };
+          labelIndex.set(key, tag);
+          createdTags.push(tag);
+        }
+        if (!seenIds.has(tag.id)) {
+          seenIds.add(tag.id);
+          tagIds.push(tag.id);
+        }
+      }
+
       toInsert.push({
         id: createId(),
         url: normalizedUrl,
         title: draft.title.trim() || deriveTitleFromUrl(normalizedUrl),
         description: draft.description.trim(),
-        tags: normalizeTags(draft.tags),
+        tagIds,
+        removedTagIds: [],
         createdAt: stamp,
         updatedAt: stamp,
         deletedAt: null,
         usage: {},
+        createdBy: this._deviceId(),
       });
+    }
+
+    if (createdTags.length > 0) {
+      this._rawTags.update((list) => [...list, ...createdTags]);
+      await this.db.putTags(createdTags);
     }
 
     if (toInsert.length > 0) {
@@ -322,92 +389,66 @@ export class LibraryStore {
 
   exportBackup(): LibraryBackup {
     return {
-      version: 1,
+      version: 2,
       exportedAt: Date.now(),
       deviceId: this._deviceId(),
       bookmarks: this._rawBookmarks(),
-      collections: this._rawCollections(),
+      tags: this._rawTags(),
     };
   }
 
   async importBackup(
-    backup: LibraryBackup,
-  ): Promise<{ bookmarksMerged: number; collectionsMerged: number }> {
+    backup: AnyLibraryBackup,
+  ): Promise<{ bookmarksMerged: number; tagsMerged: number }> {
     await this.whenReady;
-    if (backup.version !== 1) {
+
+    let incomingBookmarks: readonly Bookmark[];
+    let incomingTags: readonly Tag[];
+
+    if (backup.version === 1) {
+      const migrated = migrateV1Data(
+        backup.bookmarks ?? [],
+        backup.collections ?? [],
+        this._rawTags(),
+      );
+      incomingBookmarks = migrated.bookmarks;
+      incomingTags = migrated.tags;
+    } else if (backup.version === 2) {
+      incomingBookmarks = backup.bookmarks ?? [];
+      incomingTags = backup.tags ?? [];
+    } else {
       throw new Error('Unsupported backup format version.');
     }
 
-    const bookmarkMap = new Map(this._rawBookmarks().map((b) => [b.id, b]));
-    const changedBookmarks: Bookmark[] = [];
+    const result = mergeSyncSnapshot(
+      {
+        bookmarks: this._rawBookmarks(),
+        tags: this._rawTags(),
+      },
+      {
+        version: 2,
+        scope: { kind: 'personal' },
+        senderDeviceId: backup.deviceId || 'backup',
+        sentAt: backup.exportedAt || Date.now(),
+        bookmarks: incomingBookmarks,
+        tags: incomingTags,
+      },
+      { kind: 'personal' },
+    );
 
-    for (const incoming of backup.bookmarks ?? []) {
-      const normalizedUrl = normalizeUrl(incoming.url);
-      if (!incoming.id || !normalizedUrl) {
-        continue;
-      }
-      const cleanIncoming: Bookmark = {
-        ...incoming,
-        url: normalizedUrl,
-        title: incoming.title?.trim() || deriveTitleFromUrl(normalizedUrl),
-        description: incoming.description?.trim() ?? '',
-        tags: normalizeTags(incoming.tags ?? []),
-        deletedAt: incoming.deletedAt ?? null,
-        usage: incoming.usage ?? {},
-      };
-
-      const local = bookmarkMap.get(cleanIncoming.id);
-      if (!local) {
-        bookmarkMap.set(cleanIncoming.id, cleanIncoming);
-        changedBookmarks.push(cleanIncoming);
-      } else {
-        const winner = cleanIncoming.updatedAt >= local.updatedAt ? cleanIncoming : local;
-        const merged: Bookmark = {
-          ...winner,
-          usage: mergeUsageCounters(local.usage, cleanIncoming.usage),
-        };
-        bookmarkMap.set(merged.id, merged);
-        changedBookmarks.push(merged);
-      }
+    if (result.changedTags.length > 0) {
+      this._rawTags.set(result.tags);
+      await this.db.putTags(result.changedTags);
     }
 
-    const collectionMap = new Map(this._rawCollections().map((c) => [c.id, c]));
-    const changedCollections: Collection[] = [];
-
-    for (const incoming of backup.collections ?? []) {
-      if (!incoming.id || !incoming.name?.trim()) {
-        continue;
-      }
-      const cleanIncoming: Collection = {
-        ...incoming,
-        name: incoming.name.trim(),
-        description: incoming.description?.trim() ?? '',
-        tags: normalizeTags(incoming.tags ?? []),
-        shareMode: incoming.shareMode === 'collaborative' ? 'collaborative' : 'readonly',
-        ownerId: incoming.ownerId || this._deviceId(),
-        deletedAt: incoming.deletedAt ?? null,
-      };
-
-      const local = collectionMap.get(cleanIncoming.id);
-      if (!local || cleanIncoming.updatedAt >= local.updatedAt) {
-        collectionMap.set(cleanIncoming.id, cleanIncoming);
-        changedCollections.push(cleanIncoming);
-      }
-    }
-
-    if (changedBookmarks.length > 0) {
-      this._rawBookmarks.set(Array.from(bookmarkMap.values()));
-      await this.db.putBookmarks(changedBookmarks);
-    }
-
-    if (changedCollections.length > 0) {
-      this._rawCollections.set(Array.from(collectionMap.values()));
-      await this.db.putCollections(changedCollections);
+    if (result.changedBookmarks.length > 0) {
+      this._rawBookmarks.set(result.bookmarks);
+      await this.db.putBookmarks(result.changedBookmarks);
     }
 
     return {
-      bookmarksMerged: changedBookmarks.length,
-      collectionsMerged: changedCollections.length,
+      bookmarksMerged: result.changedBookmarks.length,
+      tagsMerged: result.changedTags.length,
     };
   }
 
@@ -416,7 +457,7 @@ export class LibraryStore {
     return extractSyncSnapshot(
       {
         bookmarks: this._rawBookmarks(),
-        collections: this._rawCollections(),
+        tags: this._rawTags(),
       },
       scope,
       this._deviceId(),
@@ -428,24 +469,227 @@ export class LibraryStore {
     const result = mergeSyncSnapshot(
       {
         bookmarks: this._rawBookmarks(),
-        collections: this._rawCollections(),
+        tags: this._rawTags(),
       },
       incoming,
       scope,
-      this._deviceId(),
     );
+
+    if (result.changedTags.length > 0) {
+      this._rawTags.set(result.tags);
+      await this.db.putTags(result.changedTags);
+    }
 
     if (result.changedBookmarks.length > 0) {
       this._rawBookmarks.set(result.bookmarks);
       await this.db.putBookmarks(result.changedBookmarks);
     }
 
-    if (result.changedCollections.length > 0) {
-      this._rawCollections.set(result.collections);
-      await this.db.putCollections(result.changedCollections);
+    return result.summary;
+  }
+
+  async computeStateHash(scope: SyncScope): Promise<string> {
+    await this.whenReady;
+    return computeScopeStateHash(
+      {
+        bookmarks: this._rawBookmarks(),
+        tags: this._rawTags(),
+      },
+      scope,
+    );
+  }
+
+  async computeCollectionReviewDiff(
+    incoming: SyncSnapshot,
+    scope: Extract<SyncScope, { kind: 'collection' }>,
+  ): Promise<SyncReviewDiff> {
+    await this.whenReady;
+    return computeSyncReviewDiff(
+      {
+        bookmarks: this._rawBookmarks(),
+        tags: this._rawTags(),
+      },
+      incoming,
+      scope,
+    );
+  }
+
+  async applyApprovedCollectionChanges(
+    collectionTag: Tag | null,
+    incomingTags: readonly Tag[],
+    approvedBookmarks: readonly Bookmark[],
+  ): Promise<{
+    bookmarksAdded: number;
+    bookmarksUpdated: number;
+    bookmarksDeleted: number;
+    tagsAdded: number;
+  }> {
+    await this.whenReady;
+
+    // Determine which tag IDs are actually needed by the collection or approved bookmarks.
+    const neededTagIds = new Set<string>();
+    if (collectionTag) {
+      neededTagIds.add(collectionTag.id);
+    }
+    for (const bm of approvedBookmarks) {
+      for (const tid of bm.tagIds) {
+        neededTagIds.add(tid);
+      }
     }
 
-    return result.summary;
+    // Add-only Tag save: add unknown tags locally, NEVER overwrite existing personal labels.
+    const tagMap = new Map(this._rawTags().map((t) => [t.id, t]));
+    const incomingTagMap = new Map(incomingTags.map((t) => [t.id, t]));
+    if (collectionTag) {
+      incomingTagMap.set(collectionTag.id, { ...collectionTag, isCollection: true, deletedAt: null });
+    }
+
+    const tagsToPersist: Tag[] = [];
+    for (const tid of neededTagIds) {
+      if (tagMap.has(tid)) {
+        continue;
+      }
+      const candidate = incomingTagMap.get(tid);
+      if (candidate) {
+        const cleanTag: Tag = {
+          ...candidate,
+          isCollection: collectionTag ? candidate.id === collectionTag.id : false,
+          deletedAt: null,
+        };
+        tagMap.set(cleanTag.id, cleanTag);
+        tagsToPersist.push(cleanTag);
+      }
+    }
+
+    if (tagsToPersist.length > 0) {
+      this._rawTags.set(Array.from(tagMap.values()));
+      await this.db.putTags(tagsToPersist);
+    }
+
+    let bookmarksAdded = 0;
+    let bookmarksUpdated = 0;
+    let bookmarksDeleted = 0;
+
+    if (approvedBookmarks.length > 0) {
+      const bmMap = new Map(this._rawBookmarks().map((b) => [b.id, b]));
+      const toPersist: Bookmark[] = [];
+
+      for (const item of approvedBookmarks) {
+        const existing = bmMap.get(item.id);
+        if (!existing) {
+          const fresh: Bookmark = {
+            ...item,
+            removedTagIds: [],
+          };
+          bmMap.set(fresh.id, fresh);
+          toPersist.push(fresh);
+          if (fresh.deletedAt === null) {
+            bookmarksAdded++;
+          }
+        } else {
+          const merged: Bookmark = {
+            ...item,
+            tagIds: mergeBookmarkTagsAddOnly(existing, item.tagIds),
+            removedTagIds: existing.removedTagIds,
+            usage: mergeUsageCounters(existing.usage, item.usage),
+          };
+          bmMap.set(merged.id, merged);
+          toPersist.push(merged);
+          if (existing.deletedAt === null && merged.deletedAt !== null) {
+            bookmarksDeleted++;
+          } else {
+            bookmarksUpdated++;
+          }
+        }
+      }
+
+      if (toPersist.length > 0) {
+        this._rawBookmarks.set(Array.from(bmMap.values()));
+        await this.db.putBookmarks(toPersist);
+      }
+    }
+
+    return {
+      bookmarksAdded,
+      bookmarksUpdated,
+      bookmarksDeleted,
+      tagsAdded: tagsToPersist.length,
+    };
+  }
+
+  private resolveDraftTagIds(
+    rawLabels: readonly string[],
+    explicitCollectionIds: readonly string[] = [],
+    rawCollectionLabels: readonly string[] = [],
+  ): { tagIds: string[]; createdTags: Tag[] } {
+    const activeTags = this.tags();
+    const regularLabelMap = new Map<string, Tag>();
+    const collectionLabelMap = new Map<string, Tag>();
+    for (const tag of activeTags) {
+      const key = normalizeTagLookupKey(tag.label);
+      if (tag.isCollection) {
+        if (!collectionLabelMap.has(key)) {
+          collectionLabelMap.set(key, tag);
+        }
+      } else if (!regularLabelMap.has(key)) {
+        regularLabelMap.set(key, tag);
+      }
+    }
+
+    const activeIdSet = new Set(activeTags.map((t) => t.id));
+    const chosenIds = new Set<string>();
+    const createdTags: Tag[] = [];
+    const now = Date.now();
+
+    for (const colId of explicitCollectionIds) {
+      if (activeIdSet.has(colId)) {
+        chosenIds.add(colId);
+      }
+    }
+
+    for (const raw of rawCollectionLabels) {
+      const label = normalizeTagLabel(raw);
+      if (!label) continue;
+      const key = label.toLowerCase();
+      let col = collectionLabelMap.get(key);
+      if (!col) {
+        col = {
+          id: createId(),
+          label,
+          description: '',
+          isCollection: true,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+        collectionLabelMap.set(key, col);
+        createdTags.push(col);
+      }
+      chosenIds.add(col.id);
+    }
+
+    for (const raw of rawLabels) {
+      const label = normalizeTagLabel(raw);
+      if (!label) continue;
+      const key = label.toLowerCase();
+      let tag = regularLabelMap.get(key) ?? collectionLabelMap.get(key);
+      if (!tag) {
+        tag = {
+          id: createId(),
+          label,
+          description: '',
+          isCollection: false,
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+        regularLabelMap.set(key, tag);
+        createdTags.push(tag);
+      }
+      chosenIds.add(tag.id);
+    }
+
+    return { tagIds: Array.from(chosenIds), createdTags };
   }
 
   private async hydrate(): Promise<void> {
@@ -456,13 +700,32 @@ export class LibraryStore {
     }
     this._deviceId.set(deviceId);
 
-    const [bookmarks, collections] = await Promise.all([
+    const [bookmarks, tags] = await Promise.all([
       this.db.getAllBookmarks(),
-      this.db.getAllCollections(),
+      this.db.getAllTags(),
     ]);
 
-    this._rawBookmarks.set(bookmarks);
-    this._rawCollections.set(collections);
+    const hasLegacyBookmarks = bookmarks.some((b) =>
+      Array.isArray((b as unknown as LegacyV1Bookmark).tags),
+    );
+    if (hasLegacyBookmarks) {
+      const migrated = migrateV1Data(bookmarks, [], tags);
+      this._rawBookmarks.set(migrated.bookmarks);
+      this._rawTags.set(migrated.tags);
+      await Promise.all([
+        this.db.putTags(migrated.tags),
+        this.db.putBookmarks(migrated.bookmarks),
+      ]);
+    } else {
+      this._rawBookmarks.set(
+        bookmarks.map((b) => ({
+          ...b,
+          tagIds: Array.isArray(b.tagIds) ? b.tagIds : [],
+          removedTagIds: Array.isArray(b.removedTagIds) ? b.removedTagIds : [],
+        })),
+      );
+      this._rawTags.set(tags);
+    }
     this._ready.set(true);
   }
 }

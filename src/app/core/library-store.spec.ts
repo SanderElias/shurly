@@ -1,7 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { LibraryStore } from './library-store';
 import { getUsageSummary } from './models/bookmark.model';
-import { bookmarkMatchesCollection } from './models/collection.model';
 
 describe('LibraryStore', () => {
   let store: LibraryStore;
@@ -17,7 +16,7 @@ describe('LibraryStore', () => {
     expect(store.deviceId().length).toBeGreaterThan(0);
   });
 
-  it('adds, updates, records usage, and soft-deletes bookmarks', async () => {
+  it('adds, updates, records usage, tracks removedTagIds, and soft-deletes bookmarks', async () => {
     const created = await store.addBookmark({
       url: 'angular.dev',
       title: 'Angular',
@@ -26,8 +25,11 @@ describe('LibraryStore', () => {
     });
 
     expect(created.url).toBe('https://angular.dev/');
-    expect(created.tags).toEqual(['angular', 'signals']);
+    const resolvedLabels = store.resolveBookmarkTags(created).map((t) => t.label);
+    expect(resolvedLabels).toEqual(['Angular', 'Signals']);
     expect(store.bookmarks().length).toBe(1);
+
+    const signalsTagId = store.resolveBookmarkTags(created).find((t) => t.label === 'Signals')!.id;
 
     await store.recordUsage(created.id);
     await store.recordUsage(created.id);
@@ -39,51 +41,72 @@ describe('LibraryStore', () => {
       total: 2,
     });
 
-    await store.updateBookmark(created.id, {
+    // Removing "Signals" records its ID in removedTagIds so peers cannot re-add it.
+    const updated = (await store.updateBookmark(created.id, {
       url: 'https://angular.dev/overview',
       title: 'Angular Docs',
       description: 'Updated notes',
-      tags: ['angular', 'docs'],
-    });
-    expect(store.getBookmarkById(created.id)?.title).toBe('Angular Docs');
+      tags: ['Angular', 'docs'],
+    }))!;
+    expect(updated.title).toBe('Angular Docs');
+    expect(updated.removedTagIds).toContain(signalsTagId);
+
+    // Re-adding "Signals" locally clears it from removedTagIds.
+    const readded = (await store.updateBookmark(created.id, {
+      url: 'https://angular.dev/overview',
+      title: 'Angular Docs',
+      description: 'Updated notes',
+      tags: ['Angular', 'Signals'],
+    }))!;
+    expect(readded.removedTagIds).not.toContain(signalsTagId);
 
     await store.deleteBookmark(created.id);
     expect(store.bookmarks().length).toBe(0);
-    // Tombstone preserved in backup export for P2P sync
     expect(store.exportBackup().bookmarks[0].deletedAt).not.toBeNull();
   });
 
-  it('matches bookmarks to collections using OR logic across tags', async () => {
-    const a = await store.addBookmark({
+  it('treats collections as special tags (isCollection=true) attached directly to bookmarks', async () => {
+    const collection = await store.addTag({
+      label: 'Frontend',
+      description: 'Web dev links',
+      isCollection: true,
+    });
+
+    await store.addBookmark({
       url: 'https://angular.dev',
       title: 'Angular',
       description: '',
       tags: ['angular'],
+      collectionIds: [collection.id],
     });
-    const b = await store.addBookmark({
+    await store.addBookmark({
       url: 'https://open-props.style',
       title: 'Open Props',
       description: '',
       tags: ['css'],
+      collectionIds: [collection.id],
     });
-    const c = await store.addBookmark({
+    await store.addBookmark({
       url: 'https://example.com',
-      title: 'Other',
+      title: 'Personal',
       description: '',
-      tags: ['cooking'],
+      tags: ['personal'],
     });
 
-    const collection = await store.addCollection({
-      name: 'Frontend',
-      description: 'Web dev links',
-      tags: ['angular', 'css'],
-      shareMode: 'collaborative',
-    });
+    expect(store.collections().map((c) => c.id)).toEqual([collection.id]);
+    expect(store.tagBookmarkCounts().get(collection.id)).toBe(2);
 
-    expect(bookmarkMatchesCollection(a, collection)).toBe(true);
-    expect(bookmarkMatchesCollection(b, collection)).toBe(true);
-    expect(bookmarkMatchesCollection(c, collection)).toBe(false);
-    expect(store.collectionBookmarkCounts().get(collection.id)).toBe(2);
+    // Typing a new collection name directly in BookmarkDraft.collections creates it with isCollection=true
+    const createdWithNewCol = await store.addBookmark({
+      url: 'https://vitest.dev/',
+      title: 'Vitest',
+      description: '',
+      tags: ['testing'],
+      collections: ['Reading List'],
+    });
+    const readingList = store.collections().find((c) => c.label === 'Reading List');
+    expect(readingList).toBeTruthy();
+    expect(createdWithNewCol.tagIds).toContain(readingList!.id);
   });
 
   it('merges backups deterministically including per-device usage counters', async () => {
@@ -135,5 +158,43 @@ describe('LibraryStore', () => {
 
     expect(result).toEqual({ added: 1, skipped: 1 });
     expect(store.bookmarks().length).toBe(2);
+  });
+
+  it('migrates and imports legacy v1 JSON backups seamlessly', async () => {
+    const result = await store.importBackup({
+      version: 1,
+      exportedAt: 2000,
+      deviceId: 'old-device',
+      collections: [
+        {
+          id: 'col-v1',
+          name: 'Work',
+          description: 'Old work links',
+          tags: ['angular'],
+          createdAt: 1000,
+          updatedAt: 1000,
+          deletedAt: null,
+        },
+      ],
+      bookmarks: [
+        {
+          id: 'bm-v1',
+          url: 'https://angular.dev/',
+          title: 'Angular',
+          description: 'Docs',
+          tags: ['angular', 'docs'],
+          createdAt: 1100,
+          updatedAt: 1100,
+          deletedAt: null,
+          usage: { 'old-device': 2 },
+        },
+      ],
+    });
+
+    expect(result.bookmarksMerged).toBe(1);
+    expect(store.collections().map((c) => c.label)).toEqual(['Work']);
+    expect(store.regularTags().map((t) => t.label)).toEqual(['angular', 'docs']);
+    const bm = store.getBookmarkById('bm-v1')!;
+    expect(bm.tagIds).toContain('col-v1');
   });
 });

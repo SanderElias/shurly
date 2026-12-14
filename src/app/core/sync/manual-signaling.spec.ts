@@ -31,8 +31,8 @@ describe('ManualSignalingTransport', () => {
       {
         kind: 'collection',
         collectionId: 'col-123',
-        collectionName: 'Frontend Gems',
-        shareMode: 'collaborative',
+        collectionLabel: 'Frontend Gems',
+        collectionDescription: 'Curated frontend links',
       },
       'v=0\r\nsdp-body',
       'dev-1',
@@ -42,8 +42,8 @@ describe('ManualSignalingTransport', () => {
     expect(decoded.scope).toEqual({
       kind: 'collection',
       collectionId: 'col-123',
-      collectionName: 'Frontend Gems',
-      shareMode: 'collaborative',
+      collectionLabel: 'Frontend Gems',
+      collectionDescription: 'Curated frontend links',
     });
   });
 

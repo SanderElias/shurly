@@ -1,11 +1,11 @@
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormField, form, required, submit, validate } from '@angular/forms/signals';
+import { BookmarkDraft, normalizeUrl } from '../../../core/models/bookmark.model';
 import {
-  BookmarkDraft,
-  normalizeTags,
-  normalizeUrl,
-  parseTagsInput,
-} from '../../../core/models/bookmark.model';
+  Tag,
+  normalizeTagLookupKey,
+  parseTagLabelsInput,
+} from '../../../core/models/tag.model';
 import { PageTitleFetcher } from '../../../core/page-title-fetcher';
 
 interface BookmarkFormModel {
@@ -29,14 +29,14 @@ export class BookmarkEditor {
   readonly submitLabel = input<string>('Save bookmark');
   readonly showCancel = input<boolean>(true);
   readonly availableTags = input<readonly string[]>([]);
-  readonly requiredAnyTags = input<readonly string[]>([]);
-  readonly collectionName = input<string>('');
+  readonly collections = input<readonly Tag[]>([]);
 
   readonly saved = output<BookmarkDraft>();
   readonly cancelled = output<void>();
 
   protected readonly fetchingTitle = signal(false);
   protected readonly titleFetchHint = signal('');
+  protected readonly selectedCollectionIds = signal<string[]>([]);
   private lastAttemptedUrl = '';
 
   protected readonly model = signal<BookmarkFormModel>({
@@ -57,53 +57,29 @@ export class BookmarkEditor {
         ? undefined
         : { kind: 'invalidUrl', message: 'Enter a valid http(s) URL' };
     });
-
-    validate(schema.tagsText, ({ value }) => {
-      const requiredTags = this.requiredAnyTags();
-      if (requiredTags.length === 0) {
-        return undefined;
-      }
-      const selected = new Set(parseTagsInput(value()));
-      const hasMatch = requiredTags.some((tag) => selected.has(tag));
-      if (!hasMatch) {
-        return {
-          kind: 'missingCollectionTag',
-          message: `Include at least one tag from "${this.collectionName() || 'this collection'}"`,
-        };
-      }
-      return undefined;
-    });
   });
 
-  protected readonly currentTags = computed(() => parseTagsInput(this.model().tagsText));
-  protected readonly currentTagSet = computed(() => new Set(this.currentTags()));
+  protected readonly selectedCollectionSet = computed(() => new Set(this.selectedCollectionIds()));
+  protected readonly currentTagKeys = computed(
+    () => new Set(parseTagLabelsInput(this.model().tagsText).map(normalizeTagLookupKey)),
+  );
   protected readonly canFetchTitle = computed(
     () => !this.fetchingTitle() && normalizeUrl(this.model().url) !== null,
   );
 
-  protected readonly suggestedTags = computed(() => {
-    const merged = new Set<string>([...this.requiredAnyTags(), ...this.availableTags()]);
-    return Array.from(merged).slice(0, 24);
-  });
+  protected readonly suggestedTags = computed(() => this.availableTags().slice(0, 24));
 
   constructor() {
     effect(() => {
       const draft = this.initialDraft();
-      const requiredTags = this.requiredAnyTags();
-      const baseTags =
-        draft.tags && draft.tags.length > 0
-          ? normalizeTags(draft.tags)
-          : requiredTags.length > 0
-            ? [requiredTags[0]]
-            : [];
-
       this.lastAttemptedUrl = '';
       this.titleFetchHint.set('');
+      this.selectedCollectionIds.set([...(draft.collectionIds ?? [])]);
       this.model.set({
         url: draft.url ?? '',
         title: draft.title ?? '',
         description: draft.description ?? '',
-        tagsText: baseTags.join(', '),
+        tagsText: (draft.tags ?? []).join(', '),
       });
 
       if (draft.url && !draft.title?.trim()) {
@@ -122,11 +98,21 @@ export class BookmarkEditor {
     await this.tryFetchTitle(true);
   }
 
-  protected toggleTag(tag: string): void {
-    const current = parseTagsInput(this.model().tagsText);
-    const next = current.includes(tag)
-      ? current.filter((t) => t !== tag)
-      : [...current, tag];
+  protected toggleCollection(collectionId: string): void {
+    this.selectedCollectionIds.update((ids) =>
+      ids.includes(collectionId)
+        ? ids.filter((id) => id !== collectionId)
+        : [...ids, collectionId],
+    );
+  }
+
+  protected toggleTag(tagLabel: string): void {
+    const targetKey = normalizeTagLookupKey(tagLabel);
+    const current = parseTagLabelsInput(this.model().tagsText);
+    const exists = current.some((label) => normalizeTagLookupKey(label) === targetKey);
+    const next = exists
+      ? current.filter((label) => normalizeTagLookupKey(label) !== targetKey)
+      : [...current, tagLabel];
 
     this.model.update((m) => ({
       ...m,
@@ -158,7 +144,8 @@ export class BookmarkEditor {
         url: data.url,
         title,
         description: data.description,
-        tags: parseTagsInput(data.tagsText),
+        tags: parseTagLabelsInput(data.tagsText),
+        collectionIds: this.selectedCollectionIds(),
       });
     });
   }
@@ -178,7 +165,6 @@ export class BookmarkEditor {
 
     try {
       const fetched = await this.titleFetcher.fetchTitle(normalized);
-      // Only overwrite title if the user requested it explicitly or left the title empty.
       if (fetched && (showUnavailableMessage || !this.model().title.trim())) {
         this.model.update((m) => ({ ...m, title: fetched }));
         this.titleFetchHint.set('Title fetched from page HTML.');

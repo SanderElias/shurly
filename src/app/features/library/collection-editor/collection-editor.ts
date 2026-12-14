@@ -1,17 +1,11 @@
 import { Component, computed, effect, input, output, signal } from '@angular/core';
-import { FormField, form, readonly, required, submit, validate } from '@angular/forms/signals';
-import { parseTagsInput } from '../../../core/models/bookmark.model';
-import {
-  Collection,
-  CollectionDraft,
-  CollectionShareMode,
-} from '../../../core/models/collection.model';
+import { FormField, form, required, submit } from '@angular/forms/signals';
+import { Tag, TagDraft } from '../../../core/models/tag.model';
 
-interface CollectionFormModel {
-  name: string;
+interface TagFormModel {
+  label: string;
   description: string;
-  tagsText: string;
-  shareMode: CollectionShareMode;
+  isCollection: boolean;
 }
 
 @Component({
@@ -21,82 +15,57 @@ interface CollectionFormModel {
   templateUrl: './collection-editor.html',
 })
 export class CollectionEditor {
-  readonly editingCollection = input<Collection | null>(null);
-  readonly canEditRules = input<boolean>(true);
-  readonly availableTags = input<readonly string[]>([]);
+  readonly editingTag = input<Tag | null>(null);
+  readonly defaultIsCollection = input<boolean>(true);
 
-  readonly saved = output<CollectionDraft>();
+  readonly saved = output<TagDraft>();
   readonly cancelled = output<void>();
 
-  protected readonly model = signal<CollectionFormModel>({
-    name: '',
+  protected readonly model = signal<TagFormModel>({
+    label: '',
     description: '',
-    tagsText: '',
-    shareMode: 'readonly',
+    isCollection: true,
   });
 
-  protected readonly collectionForm = form(this.model, (schema) => {
-    required(schema.name, { message: 'Collection name is required' });
-    validate(schema.tagsText, ({ value }) =>
-      parseTagsInput(value()).length > 0
-        ? undefined
-        : { kind: 'tagsRequired', message: 'Add at least one tag to define this collection' },
-    );
-    readonly(schema.tagsText, () => !this.canEditRules());
-    readonly(schema.shareMode, () => !this.canEditRules());
+  protected readonly tagForm = form(this.model, (schema) => {
+    required(schema.label, { message: 'Name is required' });
   });
 
-  protected readonly heading = computed(() =>
-    this.editingCollection() ? 'Edit collection' : 'New collection',
-  );
-
-  protected readonly currentTagSet = computed(() => new Set(parseTagsInput(this.model().tagsText)));
+  protected readonly heading = computed(() => {
+    const editing = this.editingTag();
+    if (editing) {
+      return editing.isCollection ? 'Edit collection' : 'Edit tag';
+    }
+    return this.defaultIsCollection() ? 'New collection' : 'New tag';
+  });
 
   constructor() {
     effect(() => {
-      const existing = this.editingCollection();
+      const existing = this.editingTag();
       if (existing) {
         this.model.set({
-          name: existing.name,
+          label: existing.label,
           description: existing.description,
-          tagsText: existing.tags.join(', '),
-          shareMode: existing.shareMode,
+          isCollection: existing.isCollection,
         });
       } else {
         this.model.set({
-          name: '',
+          label: '',
           description: '',
-          tagsText: '',
-          shareMode: 'readonly',
+          isCollection: this.defaultIsCollection(),
         });
       }
     });
   }
 
-  protected toggleTag(tag: string): void {
-    if (!this.canEditRules()) {
-      return;
-    }
-    const current = parseTagsInput(this.model().tagsText);
-    const next = current.includes(tag)
-      ? current.filter((t) => t !== tag)
-      : [...current, tag];
-
-    this.model.update((m) => ({
-      ...m,
-      tagsText: next.join(', '),
-    }));
-  }
-
   protected onSubmit(event: Event): void {
     event.preventDefault();
-    submit(this.collectionForm, async () => {
+    submit(this.tagForm, async () => {
       const data = this.model();
       this.saved.emit({
-        name: data.name,
+        label: data.label,
         description: data.description,
-        tags: parseTagsInput(data.tagsText),
-        shareMode: data.shareMode,
+        isCollection: data.isCollection,
       });
     });
   }

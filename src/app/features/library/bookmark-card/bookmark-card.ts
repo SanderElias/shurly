@@ -4,6 +4,7 @@ import {
   extractHostname,
   getUsageSummary,
 } from '../../../core/models/bookmark.model';
+import { Tag } from '../../../core/models/tag.model';
 
 const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -18,10 +19,11 @@ const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
 })
 export class BookmarkCard {
   readonly bookmark = input.required<Bookmark>();
+  readonly tags = input<readonly Tag[]>([]);
   readonly deviceId = input<string>('');
-  readonly activeTags = input<readonly string[]>([]);
+  readonly activeTagIds = input<readonly string[]>([]);
 
-  readonly tagSelected = output<string>();
+  readonly tagSelected = output<Tag>();
   readonly opened = output<string>();
   readonly editRequested = output<Bookmark>();
   readonly deleteRequested = output<Bookmark>();
@@ -31,7 +33,7 @@ export class BookmarkCard {
   protected readonly formattedDate = computed(() =>
     DATE_FORMATTER.format(this.bookmark().createdAt),
   );
-  protected readonly activeTagSet = computed(() => new Set(this.activeTags()));
+  protected readonly activeTagSet = computed(() => new Set(this.activeTagIds()));
 
   protected onOpenLink(): void {
     this.opened.emit(this.bookmark().id);

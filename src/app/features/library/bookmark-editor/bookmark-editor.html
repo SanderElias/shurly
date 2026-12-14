@@ -13,13 +13,6 @@
     }
   </header>
 
-  @if (requiredAnyTags().length > 0) {
-    <p class="collection-notice">
-      Adding to <strong>{{ collectionName() }}</strong>: include at least one of its tags so this
-      link belongs to the collection.
-    </p>
-  }
-
   <div class="field-group">
     <label for="bm-url">URL *</label>
     <input
@@ -63,7 +56,7 @@
     <textarea
       id="bm-description"
       class="notes-input"
-      rows="6"
+      rows="5"
       placeholder="Optional notes, context, or key takeaways..."
       [formField]="bookmarkForm.description"
     ></textarea>
@@ -77,25 +70,43 @@
       placeholder="angular, css, tools"
       [formField]="bookmarkForm.tagsText"
     />
-    @if (bookmarkForm.tagsText().touched() && bookmarkForm.tagsText().errors().length > 0) {
-      <p class="field-error" role="alert">{{ bookmarkForm.tagsText().errors()[0].message }}</p>
-    }
     @if (suggestedTags().length > 0) {
       <div class="tag-picker" aria-label="Quick tag suggestions">
         @for (tag of suggestedTags(); track tag) {
           <button
             type="button"
             class="chip"
-            [class.is-active]="currentTagSet().has(tag)"
-            [attr.aria-pressed]="currentTagSet().has(tag)"
+            [class.is-active]="currentTagKeys().has(tag.toLowerCase())"
+            [attr.aria-pressed]="currentTagKeys().has(tag.toLowerCase())"
             (click)="toggleTag(tag)"
           >
-            #{{ tag }}
+            {{ tag }}
           </button>
         }
       </div>
     }
   </div>
+
+  @if (collections().length > 0) {
+    <div class="field-group">
+      <span class="field-label">Collections</span>
+      <div class="tag-picker" aria-label="Include in collections">
+        @for (col of collections(); track col.id) {
+          <button
+            type="button"
+            class="chip chip--collection"
+            [class.is-active]="selectedCollectionSet().has(col.id)"
+            [attr.aria-pressed]="selectedCollectionSet().has(col.id)"
+            [attr.aria-label]="col.label"
+            (click)="toggleCollection(col.id)"
+          >
+            <span aria-hidden="true">{{ selectedCollectionSet().has(col.id) ? '✓' : '+' }}</span>
+            <span>{{ col.label }}</span>
+          </button>
+        }
+      </div>
+    </div>
+  }
 
   <footer class="editor-actions">
     @if (showCancel()) {

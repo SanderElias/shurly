@@ -1,11 +1,13 @@
 import { Service } from '@angular/core';
 import { Bookmark } from './models/bookmark.model';
-import { Collection } from './models/collection.model';
+import { Tag } from './models/tag.model';
+import { LegacyV1Bookmark, LegacyV1Collection, migrateV1Data } from './v1-migration';
 
 const DB_NAME = 'shurly-db';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
 const STORE_BOOKMARKS = 'bookmarks';
-const STORE_COLLECTIONS = 'collections';
+const STORE_TAGS = 'tags';
+const STORE_LEGACY_COLLECTIONS = 'collections';
 const STORE_META = 'meta';
 
 interface MetaRecord {
@@ -19,7 +21,7 @@ export class IndexedDb {
 
   // In-memory fallback used when IndexedDB is unavailable (e.g. jsdom unit tests).
   private readonly memoryBookmarks = new Map<string, Bookmark>();
-  private readonly memoryCollections = new Map<string, Collection>();
+  private readonly memoryTags = new Map<string, Tag>();
   private readonly memoryMeta = new Map<string, unknown>();
 
   async getAllBookmarks(): Promise<Bookmark[]> {
@@ -53,35 +55,35 @@ export class IndexedDb {
     await this.putMany(db, STORE_BOOKMARKS, bookmarks);
   }
 
-  async getAllCollections(): Promise<Collection[]> {
+  async getAllTags(): Promise<Tag[]> {
     const db = await this.open();
     if (!db) {
-      return Array.from(this.memoryCollections.values());
+      return Array.from(this.memoryTags.values());
     }
-    return this.getAll<Collection>(db, STORE_COLLECTIONS);
+    return this.getAll<Tag>(db, STORE_TAGS);
   }
 
-  async putCollection(collection: Collection): Promise<void> {
+  async putTag(tag: Tag): Promise<void> {
     const db = await this.open();
     if (!db) {
-      this.memoryCollections.set(collection.id, collection);
+      this.memoryTags.set(tag.id, tag);
       return;
     }
-    await this.putMany(db, STORE_COLLECTIONS, [collection]);
+    await this.putMany(db, STORE_TAGS, [tag]);
   }
 
-  async putCollections(collections: readonly Collection[]): Promise<void> {
-    if (collections.length === 0) {
+  async putTags(tags: readonly Tag[]): Promise<void> {
+    if (tags.length === 0) {
       return;
     }
     const db = await this.open();
     if (!db) {
-      for (const item of collections) {
-        this.memoryCollections.set(item.id, item);
+      for (const item of tags) {
+        this.memoryTags.set(item.id, item);
       }
       return;
     }
-    await this.putMany(db, STORE_COLLECTIONS, collections);
+    await this.putMany(db, STORE_TAGS, tags);
   }
 
   async getMeta<T>(key: string): Promise<T | undefined> {
@@ -125,14 +127,47 @@ export class IndexedDb {
         const request = globalThis.indexedDB.open(DB_NAME, DB_VERSION);
         request.onupgradeneeded = () => {
           const db = request.result;
+          const tx = request.transaction;
           if (!db.objectStoreNames.contains(STORE_BOOKMARKS)) {
             db.createObjectStore(STORE_BOOKMARKS, { keyPath: 'id' });
           }
-          if (!db.objectStoreNames.contains(STORE_COLLECTIONS)) {
-            db.createObjectStore(STORE_COLLECTIONS, { keyPath: 'id' });
+          if (!db.objectStoreNames.contains(STORE_TAGS)) {
+            db.createObjectStore(STORE_TAGS, { keyPath: 'id' });
           }
           if (!db.objectStoreNames.contains(STORE_META)) {
             db.createObjectStore(STORE_META, { keyPath: 'key' });
+          }
+
+          if (tx && db.objectStoreNames.contains(STORE_LEGACY_COLLECTIONS)) {
+            const bmReq = tx.objectStore(STORE_BOOKMARKS).getAll();
+            const colReq = tx.objectStore(STORE_LEGACY_COLLECTIONS).getAll();
+            const tagReq = tx.objectStore(STORE_TAGS).getAll();
+
+            let pending = 3;
+            const finishMigration = () => {
+              pending--;
+              if (pending !== 0) {
+                return;
+              }
+              const migrated = migrateV1Data(
+                (bmReq.result as (Bookmark | LegacyV1Bookmark)[]) ?? [],
+                (colReq.result as LegacyV1Collection[]) ?? [],
+                (tagReq.result as Tag[]) ?? [],
+              );
+              const tagStore = tx.objectStore(STORE_TAGS);
+              for (const tag of migrated.tags) {
+                tagStore.put(tag);
+              }
+              const bmStore = tx.objectStore(STORE_BOOKMARKS);
+              for (const bm of migrated.bookmarks) {
+                bmStore.put(bm);
+              }
+              db.deleteObjectStore(STORE_LEGACY_COLLECTIONS);
+            };
+
+            bmReq.onsuccess = finishMigration;
+            colReq.onsuccess = finishMigration;
+            tagReq.onsuccess = finishMigration;
           }
         };
         request.onsuccess = () => resolve(request.result);

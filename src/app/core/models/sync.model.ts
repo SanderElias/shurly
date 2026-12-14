@@ -1,11 +1,10 @@
 import { Bookmark } from './bookmark.model';
-import { Collection, CollectionShareMode } from './collection.model';
+import { Tag } from './tag.model';
 
 /**
- * Phase 2 P2P Sync Contracts.
- * Kept transport-agnostic so Option A (manual copy/paste & QR),
- * Option B (public relays + E2EE), and Option C (snapshot share)
- * can all share the same WebRTC PeerTransport & deterministic SyncEngine.
+ * P2P Sync Contracts.
+ * A shared Collection is simply a Tag with `isCollection: true`, identified across
+ * equal peers by its stable `collectionId` (Tag UUID).
  */
 
 export type SyncScope =
@@ -13,8 +12,8 @@ export type SyncScope =
   | {
       readonly kind: 'collection';
       readonly collectionId: string;
-      readonly collectionName?: string;
-      readonly shareMode?: CollectionShareMode;
+      readonly collectionLabel?: string;
+      readonly collectionDescription?: string;
     };
 
 export interface SignalPayload {
@@ -35,31 +34,54 @@ export interface SignalingTransport {
 }
 
 export interface SyncSnapshot {
-  readonly version: 1;
+  readonly version: 2;
   readonly scope: SyncScope;
   readonly senderDeviceId: string;
   readonly sentAt: number;
   readonly bookmarks: readonly Bookmark[];
-  readonly collections: readonly Collection[];
+  readonly tags: readonly Tag[];
 }
 
 export interface SyncMergeSummary {
   readonly bookmarksAdded: number;
   readonly bookmarksUpdated: number;
   readonly bookmarksDeleted: number;
-  readonly collectionsAdded: number;
-  readonly collectionsUpdated: number;
-  readonly collectionsDeleted: number;
+  readonly tagsAdded: number;
+  readonly tagsUpdated: number;
+  readonly tagsDeleted: number;
   readonly rejectedCount: number;
 }
 
 export interface SyncSessionSummary extends SyncMergeSummary {
   readonly sentBookmarks: number;
-  readonly sentCollections: number;
+  readonly sentTags: number;
   readonly completedAt: number;
 }
 
 export type SyncPeerRole = 'host' | 'joiner';
+
+export interface PendingBookmarkChange {
+  readonly id: string;
+  readonly kind: 'new' | 'changed' | 'deleted';
+  readonly bookmark: Bookmark;
+  readonly previous: Bookmark | null;
+  readonly urlChanged: boolean;
+  readonly titleChanged: boolean;
+  readonly tagsChanged: boolean;
+  readonly fromPeerId: string;
+  readonly readableHost: string;
+  readonly readablePath: string;
+  readonly isPunycode: boolean;
+  /** Resolved tag labels attached to this candidate bookmark for preview display. */
+  readonly tagLabels: readonly string[];
+}
+
+export interface SyncReviewDiff {
+  readonly collectionTag: Tag | null;
+  readonly incomingTags: readonly Tag[];
+  readonly items: readonly PendingBookmarkChange[];
+  readonly rejectedCount: number;
+}
 
 export type SyncSessionStatus =
   | 'idle'
@@ -68,6 +90,7 @@ export type SyncSessionStatus =
   | 'creating-answer'
   | 'awaiting-connection'
   | 'connecting'
+  | 'room-open'
   | 'syncing'
   | 'synced'
   | 'error';
