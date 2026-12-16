@@ -4,8 +4,7 @@ export const routes: Routes = [
   {
     path: '',
     title: 'ShURLy — Library',
-    loadComponent: () =>
-      import('./features/library/library/library').then((m) => m.Library),
+    loadComponent: () => import('./features/library/library/library').then((m) => m.Library),
   },
   {
     path: 'tags',

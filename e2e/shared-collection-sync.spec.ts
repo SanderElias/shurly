@@ -108,7 +108,10 @@ test.describe('3-way Shared Collection P2P Sync', () => {
 
       // 3. Verify collection recreated on Bob; Bob renames it personally, removes #angular locally, and adds a new link
       await expect(bob.locator('.collection-list')).toContainText('Frontend Gems');
-      await bob.locator('.collection-list').getByRole('button', { name: /Frontend Gems/ }).click();
+      await bob
+        .locator('.collection-list')
+        .getByRole('button', { name: /Frontend Gems/ })
+        .click();
       await bob.getByRole('button', { name: 'Edit', exact: true }).click();
       await bob.getByLabel('Name *').fill('Bob Frontend');
       await bob.getByRole('button', { name: 'Save changes' }).click();
@@ -174,7 +177,9 @@ test.describe('3-way Shared Collection P2P Sync', () => {
       await alice.getByRole('button', { name: 'Save changes' }).click();
 
       await alice.getByRole('button', { name: 'Delete Angular Signals' }).click();
-      await expect(alice.getByRole('link', { name: 'Angular Signals', exact: true })).toHaveCount(0);
+      await expect(alice.getByRole('link', { name: 'Angular Signals', exact: true })).toHaveCount(
+        0,
+      );
 
       await alice.getByRole('link', { name: 'Sync', exact: true }).click();
       await alice.getByLabel(/Share a collection/).check();
@@ -218,7 +223,9 @@ test.describe('3-way Shared Collection P2P Sync', () => {
         'href',
         'https://open-props.style/v2',
       );
-      await expect(charlie.getByRole('link', { name: 'Angular Signals', exact: true })).toBeVisible();
+      await expect(
+        charlie.getByRole('link', { name: 'Angular Signals', exact: true }),
+      ).toBeVisible();
     } finally {
       for (const ctx of contexts) {
         await ctx.close();

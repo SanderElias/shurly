@@ -2,15 +2,22 @@
   "name": "shurly",
   "version": "0.0.0",
   "scripts": {
+    "preinstall": "node -e \"const ua = process.env.npm_config_user_agent || ''; const exec = process.env.npm_execpath || ''; if (!/^pnpm\\//.test(ua) && !/pnpm/i.test(exec)) { console.error('This repository uses pnpm. Run \\\"pnpm install\\\" instead.'); process.exit(1); }\"",
     "ng": "ng",
     "start": "ng serve",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
   },
   "private": true,
   "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24.0.0",
+    "pnpm": ">=12.0.0"
+  },
   "dependencies": {
     "@angular/common": "^22.2.0",
     "@angular/compiler": "^22.2.0",

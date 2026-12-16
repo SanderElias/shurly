@@ -1,0 +1,9 @@
+dist/
+.angular/
+node_modules/
+test-results/
+playwright-report/
+.agents/
+.github/modernize/
+pnpm-lock.yaml
+skills-lock.json

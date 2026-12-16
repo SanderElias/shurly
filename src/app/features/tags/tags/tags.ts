@@ -28,8 +28,7 @@ export class TagsPage {
     if (query) {
       list = list.filter(
         (tag) =>
-          tag.label.toLowerCase().includes(query) ||
-          tag.description.toLowerCase().includes(query),
+          tag.label.toLowerCase().includes(query) || tag.description.toLowerCase().includes(query),
       );
     }
 

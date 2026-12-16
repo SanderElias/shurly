@@ -1,14 +1,12 @@
 import { TestBed } from '@angular/core/testing';
-import {
-  BeforeInstallPromptEvent,
-  PwaInstallService,
-  detectPwaPlatform,
-} from './pwa-install';
+import { BeforeInstallPromptEvent, PwaInstallService, detectPwaPlatform } from './pwa-install';
 
 function createBeforeInstallPromptEvent(
   outcome: 'accepted' | 'dismissed',
 ): BeforeInstallPromptEvent & { promptCalled: boolean } {
-  const event = new Event('beforeinstallprompt', { cancelable: true }) as BeforeInstallPromptEvent & {
+  const event = new Event('beforeinstallprompt', {
+    cancelable: true,
+  }) as BeforeInstallPromptEvent & {
     promptCalled: boolean;
   };
   event.promptCalled = false;
@@ -45,9 +43,7 @@ describe('detectPwaPlatform', () => {
     ).toBe('android-chromium');
 
     expect(
-      detectPwaPlatform(
-        'Mozilla/5.0 (Android 15; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0',
-      ),
+      detectPwaPlatform('Mozilla/5.0 (Android 15; Mobile; rv:136.0) Gecko/136.0 Firefox/136.0'),
     ).toBe('android-firefox');
 
     expect(
@@ -58,9 +54,7 @@ describe('detectPwaPlatform', () => {
     ).toBe('desktop-safari');
 
     expect(
-      detectPwaPlatform(
-        'Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0',
-      ),
+      detectPwaPlatform('Mozilla/5.0 (X11; Linux x86_64; rv:136.0) Gecko/20100101 Firefox/136.0'),
     ).toBe('desktop-firefox');
 
     expect(

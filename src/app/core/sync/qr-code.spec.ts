@@ -100,8 +100,7 @@ describe('QR Code encoder (ISO/IEC 18004 Byte Mode, ECC H)', () => {
 
   it('supports long custom-domain invite URLs (Versions 10+ with 16-bit length header)', () => {
     const longUrl =
-      'https://bookmarks.my-custom-self-hosted-domain.example.org/sync#invite=' +
-      'A'.repeat(43);
+      'https://bookmarks.my-custom-self-hosted-domain.example.org/sync#invite=' + 'A'.repeat(43);
     const qr = encodeQrCode(longUrl);
     expect(qr.version).toBeGreaterThanOrEqual(10);
     expect(qr.size).toBe(qr.version * 4 + 17);
@@ -235,13 +234,11 @@ describe('QR Code encoder (ISO/IEC 18004 Byte Mode, ECC H)', () => {
       const totalDataCw = totalCw - sample.numBlocks * sample.ecLen;
       const shortLen = Math.floor(totalDataCw / sample.numBlocks);
       const numShort = sample.numBlocks - (totalDataCw % sample.numBlocks);
-      const dataBlocks = Array.from({ length: sample.numBlocks }, (_, idx) =>
-        new Uint8Array(shortLen + (idx < numShort ? 0 : 1)),
-      );
-      const ecBlocks = Array.from(
+      const dataBlocks = Array.from(
         { length: sample.numBlocks },
-        () => new Uint8Array(sample.ecLen),
+        (_, idx) => new Uint8Array(shortLen + (idx < numShort ? 0 : 1)),
       );
+      const ecBlocks = Array.from({ length: sample.numBlocks }, () => new Uint8Array(sample.ecLen));
 
       let pos = 0;
       const maxLen = shortLen + (numShort < sample.numBlocks ? 1 : 0);

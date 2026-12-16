@@ -9,6 +9,7 @@ node extras/title-proxy/server.mjs
 ```
 
 Optional environment variables:
+
 - `PORT` (default `8787`)
 - `ALLOWED_ORIGIN` (default `*`, set to your domain in production e.g. `https://shurly.example.com`)
 

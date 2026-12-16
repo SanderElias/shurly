@@ -87,6 +87,79 @@
   font-weight: var(--font-weight-6);
 }
 
+.dup-card {
+  grid-column: 1 / -1;
+}
+
+.dup-section,
+.dup-group,
+.dup-options,
+.dup-option-body {
+  display: grid;
+  gap: var(--size-2);
+  min-inline-size: 0;
+}
+
+.dup-section h3 {
+  margin: 0;
+  font-size: var(--font-size-1);
+  color: var(--text-2);
+}
+
+.dup-group {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  padding: var(--size-3);
+  margin: 0;
+  gap: var(--size-3);
+}
+
+.dup-group-title {
+  padding-inline: var(--size-1);
+  font-size: var(--font-size-0);
+  font-weight: var(--font-weight-6);
+  word-break: break-word;
+}
+
+.dup-option {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--size-2);
+  align-items: start;
+  padding: var(--size-2) var(--size-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.dup-option.is-selected {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+}
+
+.dup-option input {
+  margin-block-start: 0.25rem;
+}
+
+.dup-desc {
+  font-size: var(--font-size-0);
+  color: var(--text-2);
+  word-break: break-word;
+}
+
+.dup-desc.is-empty {
+  font-style: italic;
+  color: var(--text-3);
+}
+
+.dup-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--size-1);
+}
+
 @media (max-width: 640px) {
   .tools-page {
     gap: var(--size-4);

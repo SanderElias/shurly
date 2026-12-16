@@ -21,7 +21,9 @@ describe('mqtt-relay', () => {
     const connect = encodeConnectPacket('shurly-123456', 30);
     expect(connect[0]).toBe(0x10);
     // "MQTT" protocol name + level 4 + cleanSession 0x02
-    expect(Array.from(connect.slice(2, 10))).toEqual([0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02]);
+    expect(Array.from(connect.slice(2, 10))).toEqual([
+      0x00, 0x04, 0x4d, 0x51, 0x54, 0x54, 0x04, 0x02,
+    ]);
 
     const sub = encodeSubscribePacket(1, 'shurly/v1/abc');
     expect(sub[0]).toBe(0x82); // Fixed header flags 0010 required by MQTT 3.1.1

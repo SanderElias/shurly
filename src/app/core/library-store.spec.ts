@@ -197,4 +197,63 @@ describe('LibraryStore', () => {
     const bm = store.getBookmarkById('bm-v1')!;
     expect(bm.tagIds).toContain('col-v1');
   });
+
+  it('logs usage events, tracks personal devices, and reassigns events + tags when merging duplicates', async () => {
+    // Create two duplicate tags with different casing
+    const tagLower = await store.addTag({ label: 'angular', description: '', isCollection: false });
+    const tagUpper = await store.addTag({
+      label: 'Angular',
+      description: 'Angular framework docs',
+      isCollection: false,
+    });
+    const extraTag = await store.addTag({ label: 'signals', description: '', isCollection: false });
+
+    // Create two duplicate bookmarks for the same normalized URL
+    const bm1 = await store.addBookmark({
+      url: 'https://angular.dev',
+      title: 'Angular Primary',
+      description: '',
+      tags: [],
+      collectionIds: [tagLower.id],
+    });
+    const bm2 = await store.addBookmark({
+      url: 'https://angular.dev/',
+      title: 'Angular Duplicate',
+      description: 'Carried over notes',
+      tags: [],
+      collectionIds: [tagUpper.id, extraTag.id],
+    });
+
+    await store.recordUsage(bm1.id);
+    await store.recordUsage(bm2.id);
+    await store.recordUsage(bm2.id);
+
+    expect(store.usageEvents().length).toBe(3);
+    expect(store.duplicateTagGroups().length).toBe(1);
+    expect(store.duplicateBookmarkGroups().length).toBe(1);
+
+    // 1. Merge duplicate tags keeping 'Angular' (tagUpper) -> bookmarks pointing to tagLower update to tagUpper
+    const tagMerge = await store.mergeDuplicateTags(tagUpper.id, [tagLower.id]);
+    expect(tagMerge.tagsRemoved).toBe(1);
+    expect(tagMerge.bookmarksUpdated).toBe(1);
+    expect(store.duplicateTagGroups().length).toBe(0);
+    expect(store.getBookmarkById(bm1.id)!.tagIds).toContain(tagUpper.id);
+
+    // 2. Merge duplicate bookmarks keeping bm1 -> carries over description, extraTag, and all 3 usage events
+    const bmMerge = await store.mergeDuplicateBookmarks(bm1.id, [bm2.id]);
+    expect(bmMerge.bookmarksRemoved).toBe(1);
+    expect(bmMerge.eventsReassigned).toBe(2);
+    expect(store.duplicateBookmarkGroups().length).toBe(0);
+
+    const kept = store.getBookmarkById(bm1.id)!;
+    expect(kept.title).toBe('Angular Primary');
+    expect(kept.description).toBe('Carried over notes');
+    expect([...kept.tagIds].sort()).toEqual([extraTag.id, tagUpper.id].sort());
+    expect(store.usageEvents().every((ev) => ev.bookmarkId === bm1.id)).toBe(true);
+    expect(store.getUsageSummaryForBookmark(kept)).toEqual({
+      byMe: 3,
+      byOthers: 0,
+      total: 3,
+    });
+  });
 });

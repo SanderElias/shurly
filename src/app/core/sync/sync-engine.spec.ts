@@ -1,4 +1,4 @@
-import { Bookmark } from '../models/bookmark.model';
+import { Bookmark, hashText } from '../models/bookmark.model';
 import { SyncSnapshot } from '../models/sync.model';
 import { Tag } from '../models/tag.model';
 import {
@@ -32,6 +32,8 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
     updatedAt: overrides.updatedAt ?? 1000,
     deletedAt: overrides.deletedAt ?? null,
     usage: overrides.usage ?? {},
+    ...(overrides.fieldUpdatedAt ? { fieldUpdatedAt: overrides.fieldUpdatedAt } : {}),
+    ...(overrides.tagUpdatedAt ? { tagUpdatedAt: overrides.tagUpdatedAt } : {}),
   };
 }
 
@@ -150,7 +152,13 @@ describe('sync-engine', () => {
       senderDeviceId: 'device-peer',
       sentAt: 5000,
       tags: [
-        makeTag({ id: 'col-fe', label: 'Peer Name', description: 'Peer desc', isCollection: true, updatedAt: 5000 }),
+        makeTag({
+          id: 'col-fe',
+          label: 'Peer Name',
+          description: 'Peer desc',
+          isCollection: true,
+          updatedAt: 5000,
+        }),
         makeTag({ id: 'tag-new', label: 'signals', description: 'Angular signals' }),
         makeTag({ id: 'tag-blocked', label: 'unwanted' }),
       ],
@@ -275,5 +283,321 @@ describe('sync-engine', () => {
     const hPersonal1 = computeScopeStateHash(base, { kind: 'personal' });
     const hPersonal2 = computeScopeStateHash(withPrivate, { kind: 'personal' });
     expect(hPersonal1).not.toBe(hPersonal2);
+  });
+
+  it('deduplicates shared collection sync by normalized URL and lowercase tag label without promoting or overwriting descriptions', () => {
+    const localRegularAngular = makeTag({
+      id: 'local-tag-angular',
+      label: 'Angular',
+      description: '',
+      isCollection: false,
+    });
+    const localWorkRegular = makeTag({
+      id: 'local-tag-work',
+      label: 'work',
+      description: 'My work tag',
+      isCollection: false,
+    });
+
+    const localState = {
+      bookmarks: [
+        makeBookmark({
+          id: 'local-bm-1',
+          url: 'https://angular.dev/',
+          title: 'My Angular Title',
+          description: '',
+          tagIds: ['local-tag-angular'],
+          updatedAt: 1000,
+          usage: { 'dev-me': 2 },
+        }),
+        makeBookmark({
+          id: 'local-bm-2',
+          url: 'https://open-props.style/',
+          title: 'My Open Props',
+          description: 'Keep my existing note',
+          tagIds: [],
+          updatedAt: 1000,
+        }),
+        makeBookmark({
+          id: 'local-bm-deleted',
+          url: 'https://deleted.example/',
+          title: 'Deleted Link',
+          deletedAt: 1500,
+          updatedAt: 1500,
+        }),
+      ],
+      tags: [localRegularAngular, localWorkRegular],
+    };
+
+    const incoming: SyncSnapshot = {
+      version: 2,
+      scope: { kind: 'collection', collectionId: 'peer-col-work', collectionLabel: 'Work' },
+      senderDeviceId: 'dev-peer',
+      sentAt: 5000,
+      tags: [
+        makeTag({
+          id: 'peer-col-work',
+          label: 'Work',
+          description: 'Peer work desc',
+          isCollection: true,
+        }),
+        makeTag({
+          id: 'peer-tag-angular',
+          label: 'angular',
+          description: 'Framework docs',
+          isCollection: true, // Must NOT promote local regular tag!
+        }),
+        makeTag({
+          id: 'peer-tag-signals',
+          label: 'signals',
+          description: 'Reactive primitives',
+        }),
+      ],
+      bookmarks: [
+        // Same URL as local-bm-1 with different ID -> must merge, NOT duplicate
+        makeBookmark({
+          id: 'peer-bm-1',
+          url: 'https://angular.dev',
+          title: 'Peer Title Ignored',
+          description: 'Filled because local was empty',
+          tagIds: ['peer-col-work', 'peer-tag-angular', 'peer-tag-signals'],
+          usage: { 'dev-peer': 4 },
+          updatedAt: 5000,
+        }),
+        // Same URL as local-bm-2 -> must NOT overwrite non-empty local description
+        makeBookmark({
+          id: 'peer-bm-2',
+          url: 'https://open-props.style/',
+          title: 'Peer Open Props',
+          description: 'Peer description should not overwrite',
+          tagIds: ['peer-col-work'],
+          updatedAt: 5000,
+        }),
+        // Locally deleted URL -> must STAY deleted
+        makeBookmark({
+          id: 'peer-bm-deleted',
+          url: 'https://deleted.example/',
+          title: 'Try Resurrect',
+          tagIds: ['peer-col-work'],
+          updatedAt: 5000,
+        }),
+      ],
+    };
+
+    const result = mergeSyncSnapshot(localState, incoming, {
+      kind: 'collection',
+      collectionId: 'peer-col-work',
+      collectionLabel: 'Work',
+    });
+
+    // No duplicate bookmarks created for angular.dev or open-props.style
+    const activeBms = result.bookmarks.filter((b) => b.deletedAt === null);
+    expect(activeBms.map((b) => b.id).sort()).toEqual(['local-bm-1', 'local-bm-2']);
+
+    // Deleted URL stayed deleted
+    expect(result.bookmarks.some((b) => b.id === 'peer-bm-deleted')).toBe(false);
+    expect(result.bookmarks.find((b) => b.id === 'local-bm-deleted')?.deletedAt).toBe(1500);
+
+    // local-bm-1 kept local title, filled empty description, mapped tags to local IDs + added signals
+    const bm1 = result.bookmarks.find((b) => b.id === 'local-bm-1')!;
+    expect(bm1.title).toBe('My Angular Title');
+    expect(bm1.description).toBe('Filled because local was empty');
+    expect(bm1.tagIds).toContain('local-tag-angular');
+    expect(bm1.tagIds).toContain('local-tag-work');
+    expect(bm1.tagIds).toContain('peer-tag-signals');
+    expect(bm1.tagIds).not.toContain('peer-tag-angular');
+    expect(bm1.usage).toEqual({ 'dev-me': 2, 'dev-peer': 4 });
+
+    // local-bm-2 kept its existing description
+    const bm2 = result.bookmarks.find((b) => b.id === 'local-bm-2')!;
+    expect(bm2.description).toBe('Keep my existing note');
+
+    // Tags: no duplicate angular or work tags; casing & isCollection preserved (NO promotion!)
+    const activeTags = result.tags.filter((t) => t.deletedAt === null);
+    expect(activeTags.map((t) => t.label).sort()).toEqual(['Angular', 'signals', 'work']);
+
+    const mergedAngular = activeTags.find((t) => t.id === 'local-tag-angular')!;
+    expect(mergedAngular.label).toBe('Angular');
+    expect(mergedAngular.isCollection).toBe(false);
+    expect(mergedAngular.description).toBe('Framework docs'); // filled because local was empty
+
+    const mergedWork = activeTags.find((t) => t.id === 'local-tag-work')!;
+    expect(mergedWork.label).toBe('work');
+    expect(mergedWork.isCollection).toBe(false); // NOT promoted!
+    expect(mergedWork.description).toBe('My work tag'); // NOT overwritten!
+  });
+
+  it('never leaks private usageEvents or personalDeviceIds in shared collection snapshots', () => {
+    const col = makeTag({ id: 'col-fe', label: 'Frontend', isCollection: true });
+    const state = {
+      bookmarks: [makeBookmark({ id: 'bm-1', tagIds: ['col-fe'], usage: {} })],
+      tags: [col],
+      usageEvents: [
+        { id: 'ev-1', bookmarkId: 'bm-1', deviceId: 'dev-laptop', usedAt: 1000 },
+        { id: 'ev-2', bookmarkId: 'bm-1', deviceId: 'dev-laptop', usedAt: 2000 },
+      ],
+      personalDeviceIds: ['dev-laptop', 'dev-phone'],
+    };
+
+    const sharedSnap = extractSyncSnapshot(
+      state,
+      { kind: 'collection', collectionId: 'col-fe' },
+      'dev-laptop',
+    );
+    expect(sharedSnap.usageEvents).toBeUndefined();
+    expect(sharedSnap.personalDeviceIds).toBeUndefined();
+    // Aggregate total per device IS shared for usedByOthers counting
+    expect(sharedSnap.bookmarks[0].usage).toEqual({ 'dev-laptop': 2 });
+
+    const personalSnap = extractSyncSnapshot(state, { kind: 'personal' }, 'dev-laptop');
+    expect(personalSnap.usageEvents?.length).toBe(2);
+    expect(personalSnap.personalDeviceIds).toEqual(['dev-laptop', 'dev-phone']);
+  });
+
+  it('deduplicates personal sync deterministically, merges per-field LWW, and safely merges concurrent descriptions (Option 2)', () => {
+    const baseDesc = 'Initial note';
+    const localState = {
+      bookmarks: [
+        // Independent URL collision (different IDs on laptop vs phone)
+        makeBookmark({
+          id: 'bm-laptop-dup',
+          url: 'https://angular.dev/',
+          title: 'Angular Laptop',
+          description: 'Laptop note',
+          tagIds: ['tag-laptop-ang'],
+          createdAt: 1000,
+          updatedAt: 2000,
+          fieldUpdatedAt: { url: 1000, title: 2000, description: 2000 },
+          tagUpdatedAt: { 'tag-laptop-ang': 2000 },
+        }),
+        // Same ID edited concurrently: laptop changed title + desc, phone changed tags + desc
+        makeBookmark({
+          id: 'bm-concurrent',
+          url: 'https://vitest.dev/',
+          title: 'Vitest Updated On Laptop',
+          description: 'Laptop concurrent edit',
+          tagIds: ['tag-laptop-ang'],
+          createdAt: 1000,
+          updatedAt: 3000,
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 3000,
+            description: 3000,
+            descriptionPrevHash: hashText(baseDesc),
+          },
+          tagUpdatedAt: { 'tag-laptop-ang': 1000 },
+        }),
+        // Same ID single-device fast-forward description edit
+        makeBookmark({
+          id: 'bm-fastforward',
+          url: 'https://playwright.dev/',
+          title: 'Playwright',
+          description: baseDesc,
+          tagIds: [],
+          createdAt: 1000,
+          updatedAt: 1000,
+          fieldUpdatedAt: { url: 1000, title: 1000, description: 1000 },
+        }),
+      ],
+      tags: [makeTag({ id: 'tag-laptop-ang', label: 'Angular', createdAt: 1000, updatedAt: 1000 })],
+      usageEvents: [
+        { id: 'ev-l1', bookmarkId: 'bm-laptop-dup', deviceId: 'dev-laptop', usedAt: 1500 },
+      ],
+      personalDeviceIds: ['dev-laptop'],
+    };
+
+    const incoming: SyncSnapshot = {
+      version: 2,
+      scope: { kind: 'personal' },
+      senderDeviceId: 'dev-phone',
+      sentAt: 4000,
+      tags: [
+        makeTag({ id: 'tag-phone-ang', label: 'angular', createdAt: 1500, updatedAt: 1500 }),
+        makeTag({ id: 'tag-phone-css', label: 'css', createdAt: 2000, updatedAt: 2000 }),
+      ],
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-phone-dup',
+          url: 'https://angular.dev',
+          title: 'Angular Phone',
+          description: 'Phone note',
+          tagIds: ['tag-phone-ang', 'tag-phone-css'],
+          createdAt: 1500,
+          updatedAt: 2500,
+          fieldUpdatedAt: { url: 1500, title: 1500, description: 2500 },
+          tagUpdatedAt: { 'tag-phone-ang': 1500, 'tag-phone-css': 2500 },
+        }),
+        makeBookmark({
+          id: 'bm-concurrent',
+          url: 'https://vitest.dev/',
+          title: 'Vitest Old Title',
+          description: 'Phone concurrent edit',
+          tagIds: ['tag-phone-ang', 'tag-phone-css'],
+          createdAt: 1000,
+          updatedAt: 3500,
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 1000,
+            description: 3500,
+            descriptionPrevHash: hashText(baseDesc),
+          },
+          tagUpdatedAt: { 'tag-phone-ang': 1000, 'tag-phone-css': 3500 },
+        }),
+        makeBookmark({
+          id: 'bm-fastforward',
+          url: 'https://playwright.dev/',
+          title: 'Playwright',
+          description: 'Cleanly updated on phone',
+          tagIds: [],
+          createdAt: 1000,
+          updatedAt: 3200,
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 1000,
+            description: 3200,
+            descriptionPrevHash: hashText(baseDesc),
+          },
+        }),
+      ],
+      usageEvents: [
+        { id: 'ev-p1', bookmarkId: 'bm-phone-dup', deviceId: 'dev-phone', usedAt: 2600 },
+      ],
+      personalDeviceIds: ['dev-phone'],
+    };
+
+    const result = mergeSyncSnapshot(localState, incoming, { kind: 'personal' });
+
+    // Personal device IDs unioned
+    expect(result.personalDeviceIds.sort()).toEqual(['dev-laptop', 'dev-phone']);
+
+    // Lowercase tag collision collapsed to canonical oldest ID ('tag-laptop-ang')
+    const activeTags = result.tags.filter((t) => t.deletedAt === null);
+    expect(activeTags.map((t) => t.id).sort()).toEqual(['tag-laptop-ang', 'tag-phone-css']);
+
+    // URL collision collapsed to canonical oldest ID ('bm-laptop-dup') with both notes & tags preserved
+    const activeBms = result.bookmarks.filter((b) => b.deletedAt === null);
+    expect(activeBms.map((b) => b.id).sort()).toEqual([
+      'bm-concurrent',
+      'bm-fastforward',
+      'bm-laptop-dup',
+    ]);
+    const mergedDup = activeBms.find((b) => b.id === 'bm-laptop-dup')!;
+    expect(mergedDup.description).toBe('Laptop note\n\n---\n\nPhone note');
+    expect([...mergedDup.tagIds].sort()).toEqual(['tag-laptop-ang', 'tag-phone-css']);
+
+    // Usage event from discarded phone duplicate was rewritten to canonical 'bm-laptop-dup'!
+    const phoneEv = result.usageEvents.find((e) => e.id === 'ev-p1')!;
+    expect(phoneEv.bookmarkId).toBe('bm-laptop-dup');
+    expect(mergedDup.usage).toEqual({ 'dev-laptop': 1, 'dev-phone': 1 });
+
+    // Per-field LWW: Laptop title + Phone tag BOTH survived, and concurrent descriptions concatenated cleanly
+    const concurrent = activeBms.find((b) => b.id === 'bm-concurrent')!;
+    expect(concurrent.title).toBe('Vitest Updated On Laptop');
+    expect([...concurrent.tagIds].sort()).toEqual(['tag-laptop-ang', 'tag-phone-css']);
+    expect(concurrent.description).toBe('Laptop concurrent edit\n\n---\n\nPhone concurrent edit');
+
+    // Single-device fast-forward edit replaced cleanly with NO `---` separator
+    const ff = activeBms.find((b) => b.id === 'bm-fastforward')!;
+    expect(ff.description).toBe('Cleanly updated on phone');
   });
 });

@@ -46,11 +46,11 @@ Because browsers require custom web protocols to start with `web+`, all links us
 
 ### Supported `web+shurly://` URLs
 
-| Action | Example | What it does |
-| --- | --- | --- |
-| **Save a link (full)** | `web+shurly://add?url=https%3A%2F%2Fangular.dev&title=Angular&tags=angular,docs&notes=Great+guide&collection=Work` | Opens the Save dialog pre-filled with URL, title, notes, tags, and matching existing collections (case-insensitive) |
-| **Save a link (shorthand)** | `web+shurly://https://angular.dev/overview` | Opens the Save dialog pre-filled with the target URL |
-| **Join a P2P sync room** | `web+shurly://sync#invite=<room-code>` (or `?invite=<room-code>` / `web+shurly://sync/<room-code>`) | Redirects straight into `/sync` and joins the encrypted P2P room |
+| Action                      | Example                                                                                                            | What it does                                                                                                        |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| **Save a link (full)**      | `web+shurly://add?url=https%3A%2F%2Fangular.dev&title=Angular&tags=angular,docs&notes=Great+guide&collection=Work` | Opens the Save dialog pre-filled with URL, title, notes, tags, and matching existing collections (case-insensitive) |
+| **Save a link (shorthand)** | `web+shurly://https://angular.dev/overview`                                                                        | Opens the Save dialog pre-filled with the target URL                                                                |
+| **Join a P2P sync room**    | `web+shurly://sync#invite=<room-code>` (or `?invite=<room-code>` / `web+shurly://sync/<room-code>`)                | Redirects straight into `/sync` and joins the encrypted P2P room                                                    |
 
 > **Note:** `/share-target` also accepts the same query parameters directly over HTTPS (`https://shurly.selias.dev/share-target?url=...&title=...&tags=...&notes=...&collection=...`), which works everywhere—including mobile browsers, bookmarklets, and Apple Shortcuts on iOS.
 
@@ -103,12 +103,12 @@ Open `http://localhost:4200/`.
 
 ### Scripts
 
-| Command | Description |
-| --- | --- |
-| `pnpm start` | Run the Angular dev server with HMR |
-| `pnpm test -- --watch=false` | Run unit tests with Vitest |
-| `pnpm run test:e2e` | Run 3-way P2P Playwright E2E tests (Chromium + Firefox) |
-| `pnpm run build` | Build production PWA bundle into `dist/shurly/browser` |
+| Command                              | Description                                                                        |
+| ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `pnpm start`                         | Run the Angular dev server with HMR                                                |
+| `pnpm test -- --watch=false`         | Run unit tests with Vitest                                                         |
+| `pnpm run test:e2e`                  | Run 3-way P2P Playwright E2E tests (Chromium + Firefox)                            |
+| `pnpm run build`                     | Build production PWA bundle into `dist/shurly/browser`                             |
 | `node extras/title-proxy/server.mjs` | Optional local zero-dependency title lookup proxy on `http://localhost:8787/title` |
 
 ---
@@ -127,6 +127,16 @@ ShURLy is configured for **Cloudflare Workers with Static Assets** via `wrangler
 ## Roadmap
 
 1. **Phase 1 (Live)**: Core local-first app, IndexedDB + Signals store, tags, named collections, bookmarklet, HTML import, JSON backup/merge, PWA + Android Share Target, optional title lookup endpoint.
-2. **Phase 2 (Live)**: Zero-backend many-to-many WebRTC burst sync (`/sync`) over a zero-dependency multi-broker MQTT-over-WSS relay pool (plus Option A manual code fallback). Collections are first-class shareable `Tag`s (`isCollection: true`) with personal local naming, per-link opt-in sharing, add-only peer tag merging (`removedTagIds` tombstones), and an unchecked-by-default Review checklist with 3-state selection (`Select additions & edits` → `Include removals` → `Select none`).
-3. **Phase 2.5 (Next)**: Playwright multi-context E2E tests, WebTorrent WSS tracker adapter alongside MQTT, label-based tag deduplication, optional IndexedDB schema migration helper for older profiles, and custom relay settings.
+2. **Phase 2 (Live)**: Zero-backend many-to-many WebRTC burst sync (`/sync`) over a zero-dependency multi-broker MQTT-over-WSS relay pool with automatic E2EE relay fallback and Option A manual code fallback; mobile-first shell with bottom tab bar; private `usage_events` log + `personalDeviceIds`; URL & case-insensitive tag deduplication with per-field LWW and Tools duplicate merger.
+3. **Phase 2.5 (Next)**: WebTorrent WSS tracker adapter alongside MQTT, custom relay settings, and further personal-sync refinements.
 4. **Phase 3 (Later)**: Usage insights (`usedByMe` vs. `usedByOthers`), optional cloud file backups, and a companion browser extension.
+
+---
+
+## Contributing & Developer Docs
+
+ShURLy follows a strict **no third parties** policy—zero runtime dependencies beyond Angular + Open Props, and zero trackers or data-storing third-party services.
+
+- **[Architecture & Developer Guide](docs/ARCHITECTURE.md)** — system map, IndexedDB v4 schema, two-tier usage log, P2P sync protocols, and merge invariants
+- **[Contributing Guide](CONTRIBUTING.md)** — core values, Angular 22 & Open Props conventions, mobile/WCAG AA rules, and PR checklist
+- **[AGENTS.md](AGENTS.md)** & **[.github/copilot-instructions.md](.github/copilot-instructions.md)** — AI coding & GitHub Copilot PR review instructions

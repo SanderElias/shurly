@@ -3,6 +3,7 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormField, form, submit, validate } from '@angular/forms/signals';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
 import { parseNetscapeBookmarksHtml } from '../../../core/bookmark-importer';
+import { DuplicateBookmarkGroup, DuplicateTagGroup } from '../../../core/duplicate-finder';
 import { LibraryStore } from '../../../core/library-store';
 import { AnyLibraryBackup } from '../../../core/models/library-backup.model';
 import { PageTitleFetcher } from '../../../core/page-title-fetcher';
@@ -31,7 +32,11 @@ export class Tools {
   protected readonly htmlImportError = signal('');
   protected readonly backupMessage = signal('');
   protected readonly backupError = signal('');
+  protected readonly duplicateMessage = signal('');
   protected readonly copiedNotice = signal('');
+
+  protected readonly selectedKeepBookmarkByUrl = signal<Readonly<Record<string, string>>>({});
+  protected readonly selectedKeepTagByKey = signal<Readonly<Record<string, string>>>({});
 
   protected readonly endpointMessage = signal('');
   protected readonly endpointError = signal('');
@@ -70,6 +75,64 @@ export class Tools {
   protected readonly safeBookmarkletHref = computed<SafeUrl>(() =>
     this.sanitizer.bypassSecurityTrustUrl(this.bookmarkletCode()),
   );
+
+  protected getSelectedBookmarkId(group: DuplicateBookmarkGroup): string {
+    const picked = this.selectedKeepBookmarkByUrl()[group.url];
+    if (picked && group.bookmarks.some((b) => b.id === picked)) {
+      return picked;
+    }
+    return group.bookmarks[0]?.id ?? '';
+  }
+
+  protected selectKeepBookmark(url: string, bookmarkId: string): void {
+    this.selectedKeepBookmarkByUrl.update((map) => ({ ...map, [url]: bookmarkId }));
+  }
+
+  protected getSelectedTagId(group: DuplicateTagGroup): string {
+    const picked = this.selectedKeepTagByKey()[group.key];
+    if (picked && group.tags.some((t) => t.id === picked)) {
+      return picked;
+    }
+    return group.tags[0]?.id ?? '';
+  }
+
+  protected selectKeepTag(key: string, tagId: string): void {
+    this.selectedKeepTagByKey.update((map) => ({ ...map, [key]: tagId }));
+  }
+
+  protected async mergeBookmarkGroup(group: DuplicateBookmarkGroup): Promise<void> {
+    this.duplicateMessage.set('');
+    const keepId = this.getSelectedBookmarkId(group);
+    if (!keepId) {
+      return;
+    }
+    const keepBm = group.bookmarks.find((b) => b.id === keepId);
+    const dupIds = group.bookmarks.filter((b) => b.id !== keepId).map((b) => b.id);
+    const result = await this.store.mergeDuplicateBookmarks(keepId, dupIds);
+    this.duplicateMessage.set(
+      `Merged ${result.bookmarksRemoved} duplicate ${result.bookmarksRemoved === 1 ? 'bookmark' : 'bookmarks'} into "${keepBm?.title ?? group.url}"` +
+        (result.eventsReassigned > 0
+          ? ` (${result.eventsReassigned} visit ${result.eventsReassigned === 1 ? 'log' : 'logs'} reassigned).`
+          : '.'),
+    );
+  }
+
+  protected async mergeTagGroup(group: DuplicateTagGroup): Promise<void> {
+    this.duplicateMessage.set('');
+    const keepId = this.getSelectedTagId(group);
+    if (!keepId) {
+      return;
+    }
+    const keepTag = group.tags.find((t) => t.id === keepId);
+    const dupIds = group.tags.filter((t) => t.id !== keepId).map((t) => t.id);
+    const result = await this.store.mergeDuplicateTags(keepId, dupIds);
+    this.duplicateMessage.set(
+      `Merged ${result.tagsRemoved} duplicate ${result.tagsRemoved === 1 ? 'tag' : 'tags'} into "${keepTag?.label ?? group.key}"` +
+        (result.bookmarksUpdated > 0
+          ? ` (updated ${result.bookmarksUpdated} ${result.bookmarksUpdated === 1 ? 'bookmark' : 'bookmarks'}).`
+          : '.'),
+    );
+  }
 
   protected saveTitleEndpoint(event: Event): void {
     event.preventDefault();
@@ -134,7 +197,9 @@ export class Tools {
     if (outcome === 'accepted') {
       this.installMessage.set('ShURLy is being installed on this device.');
     } else if (outcome === 'dismissed') {
-      this.installMessage.set('Install dismissed — you can install anytime from your browser menu.');
+      this.installMessage.set(
+        'Install dismissed — you can install anytime from your browser menu.',
+      );
     }
   }
 
@@ -152,9 +217,7 @@ export class Tools {
         SHURLY_PROTOCOL_SCHEME,
         `${origin}/share-target?protocol=%s`,
       );
-      this.protocolMessage.set(
-        `Registered ${SHURLY_PROTOCOL_SCHEME}:// links to open in ShURLy.`,
-      );
+      this.protocolMessage.set(`Registered ${SHURLY_PROTOCOL_SCHEME}:// links to open in ShURLy.`);
     } catch (err) {
       this.protocolError.set(
         err instanceof Error ? err.message : `Could not register ${SHURLY_PROTOCOL_SCHEME}://.`,
@@ -233,9 +296,7 @@ export class Tools {
         `Merged ${result.bookmarksMerged} bookmarks and ${result.tagsMerged} tags.`,
       );
     } catch (err) {
-      this.backupError.set(
-        err instanceof Error ? err.message : 'Invalid ShURLy JSON backup file.',
-      );
+      this.backupError.set(err instanceof Error ? err.message : 'Invalid ShURLy JSON backup file.');
     } finally {
       input.value = '';
     }

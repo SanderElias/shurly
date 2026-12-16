@@ -1,13 +1,14 @@
 import { Service } from '@angular/core';
-import { Bookmark } from './models/bookmark.model';
+import { Bookmark, UsageEvent } from './models/bookmark.model';
 import { Tag } from './models/tag.model';
 import { LegacyV1Bookmark, LegacyV1Collection, migrateV1Data } from './v1-migration';
 
 const DB_NAME = 'shurly-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE_BOOKMARKS = 'bookmarks';
 const STORE_TAGS = 'tags';
 const STORE_LEGACY_COLLECTIONS = 'collections';
+const STORE_USAGE_EVENTS = 'usage_events';
 const STORE_META = 'meta';
 
 interface MetaRecord {
@@ -22,6 +23,7 @@ export class IndexedDb {
   // In-memory fallback used when IndexedDB is unavailable (e.g. jsdom unit tests).
   private readonly memoryBookmarks = new Map<string, Bookmark>();
   private readonly memoryTags = new Map<string, Tag>();
+  private readonly memoryUsageEvents = new Map<string, UsageEvent>();
   private readonly memoryMeta = new Map<string, unknown>();
 
   async getAllBookmarks(): Promise<Bookmark[]> {
@@ -86,6 +88,37 @@ export class IndexedDb {
     await this.putMany(db, STORE_TAGS, tags);
   }
 
+  async getAllUsageEvents(): Promise<UsageEvent[]> {
+    const db = await this.open();
+    if (!db) {
+      return Array.from(this.memoryUsageEvents.values());
+    }
+    return this.getAll<UsageEvent>(db, STORE_USAGE_EVENTS);
+  }
+
+  async putUsageEvent(event: UsageEvent): Promise<void> {
+    const db = await this.open();
+    if (!db) {
+      this.memoryUsageEvents.set(event.id, event);
+      return;
+    }
+    await this.putMany(db, STORE_USAGE_EVENTS, [event]);
+  }
+
+  async putUsageEvents(events: readonly UsageEvent[]): Promise<void> {
+    if (events.length === 0) {
+      return;
+    }
+    const db = await this.open();
+    if (!db) {
+      for (const item of events) {
+        this.memoryUsageEvents.set(item.id, item);
+      }
+      return;
+    }
+    await this.putMany(db, STORE_USAGE_EVENTS, events);
+  }
+
   async getMeta<T>(key: string): Promise<T | undefined> {
     const db = await this.open();
     if (!db) {
@@ -136,6 +169,10 @@ export class IndexedDb {
           }
           if (!db.objectStoreNames.contains(STORE_META)) {
             db.createObjectStore(STORE_META, { keyPath: 'key' });
+          }
+          if (!db.objectStoreNames.contains(STORE_USAGE_EVENTS)) {
+            const usageStore = db.createObjectStore(STORE_USAGE_EVENTS, { keyPath: 'id' });
+            usageStore.createIndex('by_bookmarkId', 'bookmarkId', { unique: false });
           }
 
           if (tx && db.objectStoreNames.contains(STORE_LEGACY_COLLECTIONS)) {

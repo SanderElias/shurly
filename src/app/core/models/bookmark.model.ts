@@ -1,3 +1,17 @@
+export interface UsageEvent {
+  readonly id: string;
+  readonly bookmarkId: string;
+  readonly deviceId: string;
+  readonly usedAt: number;
+}
+
+export interface BookmarkFieldTimestamps {
+  readonly url?: number;
+  readonly title?: number;
+  readonly description?: number;
+  readonly descriptionPrevHash?: string;
+}
+
 export interface Bookmark {
   readonly id: string;
   readonly url: string;
@@ -10,6 +24,8 @@ export interface Bookmark {
   readonly deletedAt: number | null;
   readonly usage: Readonly<Record<string, number>>;
   readonly createdBy?: string;
+  readonly fieldUpdatedAt?: BookmarkFieldTimestamps;
+  readonly tagUpdatedAt?: Readonly<Record<string, number>>;
 }
 
 export interface BookmarkDraft {
@@ -97,9 +113,7 @@ export function formatHumanReadableUrl(rawUrl: string): HumanReadableUrl {
   try {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname;
-    const isPunycode = host
-      .split('.')
-      .some((label) => label.toLowerCase().startsWith('xn--'));
+    const isPunycode = host.split('.').some((label) => label.toLowerCase().startsWith('xn--'));
     const rawRest = `${parsed.pathname === '/' ? '' : parsed.pathname}${parsed.search}${parsed.hash}`;
     let decodedRest = rawRest;
     try {
@@ -169,9 +183,7 @@ export function deriveTitleFromUrl(url: string): string {
       decoded = rawSegments[i];
     }
 
-    const stripped = decoded
-      .replace(/\.(?:html?|php|aspx?|jsp|md|txt)$/i, '')
-      .trim();
+    const stripped = decoded.replace(/\.(?:html?|php|aspx?|jsp|md|txt)$/i, '').trim();
 
     if (!stripped || stripped.toLowerCase() === 'index') {
       continue;
@@ -187,16 +199,56 @@ export function deriveTitleFromUrl(url: string): string {
   return host;
 }
 
-export function getUsageSummary(bookmark: Bookmark, deviceId: string): UsageSummary {
-  let byMe = 0;
-  let byOthers = 0;
+export function hashText(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i);
+    h1 ^= ch;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= ch + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function getUsageSummary(
+  bookmark: Bookmark,
+  personalDevices: string | ReadonlySet<string>,
+  eventCountsByDevice?: ReadonlyMap<string, number>,
+): UsageSummary {
+  const isPersonal = (peerId: string): boolean =>
+    typeof personalDevices === 'string' ? peerId === personalDevices : personalDevices.has(peerId);
+
+  const personalTotals = new Map<string, number>();
+  const otherTotals = new Map<string, number>();
+
+  const record = (peerId: string, count: number): void => {
+    if (!Number.isFinite(count) || count <= 0) {
+      return;
+    }
+    const target = isPersonal(peerId) ? personalTotals : otherTotals;
+    target.set(peerId, Math.max(target.get(peerId) ?? 0, count));
+  };
+
   for (const [peerId, count] of Object.entries(bookmark.usage)) {
-    const safeCount = Number.isFinite(count) && count > 0 ? count : 0;
-    if (peerId === deviceId) {
-      byMe += safeCount;
-    } else {
-      byOthers += safeCount;
+    record(peerId, count);
+  }
+
+  if (eventCountsByDevice) {
+    for (const [peerId, count] of eventCountsByDevice.entries()) {
+      record(peerId, count);
     }
   }
+
+  let byMe = 0;
+  for (const count of personalTotals.values()) {
+    byMe += count;
+  }
+  let byOthers = 0;
+  for (const count of otherTotals.values()) {
+    byOthers += count;
+  }
+
   return { byMe, byOthers, total: byMe + byOthers };
 }

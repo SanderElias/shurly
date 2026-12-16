@@ -76,7 +76,11 @@ export function parseShurlyProtocolUrl(raw: string): ParsedShurlyProtocol | null
 
   if (action === 'add' || action === 'save' || action === '') {
     const rawUrl = (parsed.searchParams.get('url') ?? parsed.searchParams.get('u') ?? '').trim();
-    const rawTitle = (parsed.searchParams.get('title') ?? parsed.searchParams.get('t') ?? '').trim();
+    const rawTitle = (
+      parsed.searchParams.get('title') ??
+      parsed.searchParams.get('t') ??
+      ''
+    ).trim();
     const rawNotes = (
       parsed.searchParams.get('notes') ??
       parsed.searchParams.get('description') ??

@@ -1,12 +1,7 @@
 import { InjectionToken } from '@angular/core';
 import { SignalPayload, SyncScope } from '../models/sync.model';
 import { MqttRelayAdapter } from './mqtt-relay';
-import {
-  DEFAULT_RELAY_ENDPOINTS,
-  RelayAdapter,
-  RelayEndpoint,
-  RelayPool,
-} from './relay-adapter';
+import { DEFAULT_RELAY_ENDPOINTS, RelayAdapter, RelayEndpoint, RelayPool } from './relay-adapter';
 
 const CIPHER_PREFIX = 'v1.';
 const ROOM_HASH_DOMAIN = 'shurly:signal:room:v1:';

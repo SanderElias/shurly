@@ -102,9 +102,7 @@ export function migrateV1Data(
 
     if (col.deletedAt === null && Array.isArray(col.tags) && col.tags.length > 0) {
       const keys = new Set(
-        col.tags
-          .map((t) => normalizeTagLookupKey(t))
-          .filter((k) => k.length > 0),
+        col.tags.map((t) => normalizeTagLookupKey(t)).filter((k) => k.length > 0),
       );
       if (keys.size > 0) {
         activeCollectionTagKeys.push({ id: col.id, keys });

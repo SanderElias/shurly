@@ -1,11 +1,7 @@
 import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
 import { FormField, form, required, submit, validate } from '@angular/forms/signals';
 import { BookmarkDraft, normalizeUrl } from '../../../core/models/bookmark.model';
-import {
-  Tag,
-  normalizeTagLookupKey,
-  parseTagLabelsInput,
-} from '../../../core/models/tag.model';
+import { Tag, normalizeTagLookupKey, parseTagLabelsInput } from '../../../core/models/tag.model';
 import { PageTitleFetcher } from '../../../core/page-title-fetcher';
 
 interface BookmarkFormModel {
@@ -100,9 +96,7 @@ export class BookmarkEditor {
 
   protected toggleCollection(collectionId: string): void {
     this.selectedCollectionIds.update((ids) =>
-      ids.includes(collectionId)
-        ? ids.filter((id) => id !== collectionId)
-        : [...ids, collectionId],
+      ids.includes(collectionId) ? ids.filter((id) => id !== collectionId) : [...ids, collectionId],
     );
   }
 

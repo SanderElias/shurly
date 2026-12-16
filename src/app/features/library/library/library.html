@@ -112,32 +112,16 @@
         </div>
 
         <div class="collection-banner-actions">
-          <button
-            type="button"
-            class="btn-primary btn-sm"
-            (click)="openAddBookmark(collection.id)"
-          >
+          <button type="button" class="btn-primary btn-sm" (click)="openAddBookmark(collection.id)">
             + Add to collection
           </button>
-          <a
-            class="btn btn-sm"
-            routerLink="/sync"
-            [queryParams]="{ collection: collection.id }"
-          >
+          <a class="btn btn-sm" routerLink="/sync" [queryParams]="{ collection: collection.id }">
             Share / Sync
           </a>
-          <button
-            type="button"
-            class="btn-ghost btn-sm"
-            (click)="openEditTag(collection)"
-          >
+          <button type="button" class="btn-ghost btn-sm" (click)="openEditTag(collection)">
             Edit
           </button>
-          <button
-            type="button"
-            class="btn-danger btn-sm"
-            (click)="handleDeleteTag(collection)"
-          >
+          <button type="button" class="btn-danger btn-sm" (click)="handleDeleteTag(collection)">
             Delete
           </button>
         </div>
@@ -155,18 +139,10 @@
         </div>
 
         <div class="collection-banner-actions">
-          <button
-            type="button"
-            class="btn-ghost btn-sm"
-            (click)="openEditTag(activeTag)"
-          >
+          <button type="button" class="btn-ghost btn-sm" (click)="openEditTag(activeTag)">
             Edit
           </button>
-          <button
-            type="button"
-            class="btn-danger btn-sm"
-            (click)="handleDeleteTag(activeTag)"
-          >
+          <button type="button" class="btn-danger btn-sm" (click)="handleDeleteTag(activeTag)">
             Delete
           </button>
         </div>
@@ -239,13 +215,7 @@
           <span class="tag-count">{{ store.tagBookmarkCounts().get(collection.id) ?? 0 }}</span>
         </button>
       }
-      <button
-        type="button"
-        class="chip"
-        (click)="openCreateCollection()"
-      >
-        + New collection
-      </button>
+      <button type="button" class="chip" (click)="openCreateCollection()">+ New collection</button>
     </div>
 
     @if (!store.ready()) {
@@ -294,6 +264,7 @@
             [bookmark]="bookmark"
             [tags]="store.resolveBookmarkTags(bookmark)"
             [deviceId]="store.deviceId()"
+            [usageSummary]="store.getUsageSummaryForBookmark(bookmark)"
             [activeTagIds]="activeFilterTagIds()"
             (tagSelected)="handleCardTagClick($event)"
             (opened)="handleOpenBookmark($event)"

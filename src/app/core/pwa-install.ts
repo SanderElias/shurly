@@ -61,7 +61,7 @@ function isRunningStandalone(win: Window | null): boolean {
 
   return Boolean(
     win.matchMedia?.('(display-mode: standalone)')?.matches ||
-      win.matchMedia?.('(display-mode: window-controls-overlay)')?.matches,
+    win.matchMedia?.('(display-mode: window-controls-overlay)')?.matches,
   );
 }
 

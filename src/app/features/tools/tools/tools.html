@@ -76,7 +76,9 @@
       } @else if (pwaInstall.platform() === 'desktop-safari') {
         <p>Install ShURLy as a Mac app directly from Safari:</p>
         <ol class="install-steps">
-          <li>Open <strong>File → Add to Dock</strong> (or <strong>Share → Add to Dock</strong>).</li>
+          <li>
+            Open <strong>File → Add to Dock</strong> (or <strong>Share → Add to Dock</strong>).
+          </li>
           <li>Click <strong>Add</strong> to keep ShURLy in your Dock.</li>
         </ol>
       } @else if (pwaInstall.platform() === 'desktop-firefox') {
@@ -240,6 +242,139 @@
       }
       @if (backupError()) {
         <p class="field-error" role="alert">{{ backupError() }}</p>
+      }
+    </section>
+
+    <section class="card tool-card dup-card" aria-labelledby="duplicates-heading">
+      <div class="tool-card-header">
+        <h2 id="duplicates-heading">Find &amp; Merge Duplicates</h2>
+        @if (store.totalDuplicateGroupCount() > 0) {
+          <span class="badge badge--changed">
+            {{ store.totalDuplicateGroupCount() }}
+            {{ store.totalDuplicateGroupCount() === 1 ? 'group' : 'groups' }}
+          </span>
+        } @else {
+          <span class="badge badge--brand">Clean</span>
+        }
+      </div>
+
+      <p>
+        Checks for bookmarks sharing the same normalized URL and tags sharing the same lowercase
+        label. Choose which item to keep—missing descriptions, tags, and visit history are carried
+        over, and links stay tagged.
+      </p>
+
+      @if (duplicateMessage()) {
+        <p class="status-ok" role="status" aria-live="polite">{{ duplicateMessage() }}</p>
+      }
+
+      @if (store.totalDuplicateGroupCount() === 0) {
+        <p class="field-hint">No duplicate URLs or tags found in your local library.</p>
+      } @else {
+        @if (store.duplicateBookmarkGroups().length > 0) {
+          <div class="dup-section">
+            <h3>Duplicate URLs ({{ store.duplicateBookmarkGroups().length }})</h3>
+            @for (group of store.duplicateBookmarkGroups(); track group.url) {
+              <fieldset class="dup-group">
+                <legend class="dup-group-title">{{ group.url }}</legend>
+                <div class="dup-options">
+                  @for (bm of group.bookmarks; track bm.id) {
+                    @let usage = store.getUsageSummaryForBookmark(bm);
+                    @let bmTags = store.resolveBookmarkTags(bm);
+                    <label
+                      class="dup-option"
+                      [class.is-selected]="getSelectedBookmarkId(group) === bm.id"
+                    >
+                      <input
+                        type="radio"
+                        [name]="'dup-url-' + group.url"
+                        [value]="bm.id"
+                        [checked]="getSelectedBookmarkId(group) === bm.id"
+                        (change)="selectKeepBookmark(group.url, bm.id)"
+                      />
+                      <span class="dup-option-body">
+                        <strong>{{ bm.title }}</strong>
+                        @if (bm.description) {
+                          <span class="dup-desc">{{ bm.description }}</span>
+                        } @else {
+                          <span class="dup-desc is-empty">No description</span>
+                        }
+                        <span class="dup-meta">
+                          @for (tag of bmTags; track tag.id) {
+                            <span class="badge" [class.badge--brand]="tag.isCollection">
+                              {{ tag.label }}
+                            </span>
+                          }
+                          <span class="badge">
+                            {{ usage.total }} {{ usage.total === 1 ? 'visit' : 'visits' }}
+                          </span>
+                        </span>
+                      </span>
+                    </label>
+                  }
+                </div>
+                <div class="tool-actions">
+                  <button
+                    type="button"
+                    class="btn-primary btn-sm"
+                    (click)="mergeBookmarkGroup(group)"
+                  >
+                    Keep selected &amp; merge
+                  </button>
+                </div>
+              </fieldset>
+            }
+          </div>
+        }
+
+        @if (store.duplicateTagGroups().length > 0) {
+          <div class="dup-section">
+            <h3>Duplicate Tags ({{ store.duplicateTagGroups().length }})</h3>
+            @for (group of store.duplicateTagGroups(); track group.key) {
+              <fieldset class="dup-group">
+                <legend class="dup-group-title">#{{ group.key }}</legend>
+                <div class="dup-options">
+                  @for (tag of group.tags; track tag.id) {
+                    @let count = store.tagBookmarkCounts().get(tag.id) ?? 0;
+                    <label
+                      class="dup-option"
+                      [class.is-selected]="getSelectedTagId(group) === tag.id"
+                    >
+                      <input
+                        type="radio"
+                        [name]="'dup-tag-' + group.key"
+                        [value]="tag.id"
+                        [checked]="getSelectedTagId(group) === tag.id"
+                        (change)="selectKeepTag(group.key, tag.id)"
+                      />
+                      <span class="dup-option-body">
+                        <span class="dup-meta">
+                          <strong>{{ tag.label }}</strong>
+                          @if (tag.isCollection) {
+                            <span class="badge badge--brand">Collection</span>
+                          }
+                          <span class="badge">
+                            {{ count }} {{ count === 1 ? 'link' : 'links' }}
+                          </span>
+                        </span>
+                        @if (tag.description) {
+                          <span class="dup-desc">{{ tag.description }}</span>
+                        } @else {
+                          <span class="dup-desc is-empty">No description</span>
+                        }
+                      </span>
+                    </label>
+                  }
+                </div>
+                <div class="tool-actions">
+                  <button type="button" class="btn-primary btn-sm" (click)="mergeTagGroup(group)">
+                    Keep selected &amp; merge
+                  </button>
+                </div>
+              </fieldset>
+            }
+          </div>
+        }
       }
     </section>
   </div>

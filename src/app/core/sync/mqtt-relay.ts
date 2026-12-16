@@ -312,7 +312,9 @@ export class MqttRelayAdapter implements RelayAdapter {
               if (packet.type === 'connack') {
                 if (packet.returnCode !== 0) {
                   if (!hasConnectedOnce) {
-                    finishReject(new Error(`MQTT broker rejected connection (${packet.returnCode}).`));
+                    finishReject(
+                      new Error(`MQTT broker rejected connection (${packet.returnCode}).`),
+                    );
                   }
                   socket.close();
                   return;

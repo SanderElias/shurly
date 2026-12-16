@@ -1,0 +1,25 @@
+name: Feature Request
+description: Propose a new feature or improvement aligned with ShURLy's local-first values
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What workflow or pain point does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe how you envision it working on both desktop and mobile.
+    validations:
+      required: true
+  - type: checkboxes
+    id: values
+    attributes:
+      label: Alignment with ShURLy's principles
+      options:
+        - label: Can be implemented locally in the browser with native web APIs (no new third-party runtime dependencies or data-storing services)
+          required: false

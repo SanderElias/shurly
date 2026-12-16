@@ -126,11 +126,9 @@ describe('relay-signaling', () => {
       new Set(['wss://broken.example:8084/mqtt']),
     );
 
-    const client = new MultiRelaySignalingClient(
-      () => 'http://localhost:4200',
-      endpoints,
-      [adapter],
-    );
+    const client = new MultiRelaySignalingClient(() => 'http://localhost:4200', endpoints, [
+      adapter,
+    ]);
 
     const receivedA: RelayEnvelope[] = [];
     const receivedB: RelayEnvelope[] = [];

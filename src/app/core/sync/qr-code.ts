@@ -299,11 +299,7 @@ function drawFunctionPatterns(
   const lastIdx = alignCoords.length - 1;
   for (let i = 0; i < alignCoords.length; i++) {
     for (let j = 0; j < alignCoords.length; j++) {
-      if (
-        (i === 0 && j === 0) ||
-        (i === 0 && j === lastIdx) ||
-        (i === lastIdx && j === 0)
-      ) {
+      if ((i === 0 && j === 0) || (i === 0 && j === lastIdx) || (i === lastIdx && j === 0)) {
         continue;
       }
       const cr = alignCoords[i];

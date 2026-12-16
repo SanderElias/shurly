@@ -13,12 +13,7 @@
 
   <div class="field-group">
     <label for="col-name">Name *</label>
-    <input
-      id="col-name"
-      type="text"
-      placeholder="e.g. Frontend Gems"
-      [formField]="tagForm.label"
-    />
+    <input id="col-name" type="text" placeholder="e.g. Frontend Gems" [formField]="tagForm.label" />
     <p class="field-hint">
       @if (model().isCollection) {
         Personal to your device—renaming a shared collection never changes it for anyone else.
@@ -44,7 +39,9 @@
   <footer class="editor-actions">
     <button type="button" class="btn-ghost" (click)="cancelled.emit()">Cancel</button>
     <button type="submit" class="btn-primary">
-      {{ editingTag() ? 'Save changes' : model().isCollection ? 'Create collection' : 'Create tag' }}
+      {{
+        editingTag() ? 'Save changes' : model().isCollection ? 'Create collection' : 'Create tag'
+      }}
     </button>
   </footer>
 </form>

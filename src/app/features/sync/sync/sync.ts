@@ -208,9 +208,7 @@ export class SyncPage {
 
     const secret = extractInviteSecret(this.joinInviteInput());
     if (!secret) {
-      this.joinInviteError.set(
-        'Paste a valid ShURLy invite link (from any domain) or room code.',
-      );
+      this.joinInviteError.set('Paste a valid ShURLy invite link (from any domain) or room code.');
       return;
     }
 

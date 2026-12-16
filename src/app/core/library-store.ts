@@ -1,18 +1,18 @@
 import { Service, computed, inject, signal } from '@angular/core';
+import { findDuplicateBookmarkGroups, findDuplicateTagGroups } from './duplicate-finder';
 import { IndexedDb } from './indexed-db';
 import {
   Bookmark,
   BookmarkDraft,
+  UsageEvent,
+  UsageSummary,
   deriveTitleFromUrl,
+  getUsageSummary,
+  hashText,
   normalizeUrl,
 } from './models/bookmark.model';
 import { AnyLibraryBackup, LibraryBackup } from './models/library-backup.model';
-import {
-  SyncMergeSummary,
-  SyncReviewDiff,
-  SyncScope,
-  SyncSnapshot,
-} from './models/sync.model';
+import { SyncMergeSummary, SyncReviewDiff, SyncScope, SyncSnapshot } from './models/sync.model';
 import {
   Tag,
   TagDraft,
@@ -31,6 +31,7 @@ import {
 import { LegacyV1Bookmark, migrateV1Data } from './v1-migration';
 
 const DEVICE_ID_META_KEY = 'deviceId';
+const PERSONAL_DEVICES_META_KEY = 'personalDeviceIds';
 
 function createId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -45,11 +46,24 @@ export class LibraryStore {
 
   private readonly _rawBookmarks = signal<Bookmark[]>([]);
   private readonly _rawTags = signal<Tag[]>([]);
+  private readonly _usageEvents = signal<UsageEvent[]>([]);
   private readonly _deviceId = signal<string>('');
+  private readonly _personalDeviceIds = signal<string[]>([]);
   private readonly _ready = signal<boolean>(false);
 
   readonly deviceId = this._deviceId.asReadonly();
+  readonly personalDeviceIds = this._personalDeviceIds.asReadonly();
+  readonly usageEvents = this._usageEvents.asReadonly();
   readonly ready = this._ready.asReadonly();
+
+  readonly personalDeviceIdSet = computed<ReadonlySet<string>>(() => {
+    const ids = new Set(this._personalDeviceIds());
+    const current = this._deviceId();
+    if (current) {
+      ids.add(current);
+    }
+    return ids;
+  });
 
   readonly bookmarks = computed(() =>
     this._rawBookmarks()
@@ -89,6 +103,38 @@ export class LibraryStore {
       .sort((a, b) => b.count - a.count || a.tag.label.localeCompare(b.tag.label));
   });
 
+  /** Per-bookmark map of deviceId -> event count from the private usage_events log. */
+  private readonly eventCountsByBookmark = computed(() => {
+    const byBookmark = new Map<string, Map<string, number>>();
+    for (const ev of this._usageEvents()) {
+      let devMap = byBookmark.get(ev.bookmarkId);
+      if (!devMap) {
+        devMap = new Map<string, number>();
+        byBookmark.set(ev.bookmarkId, devMap);
+      }
+      devMap.set(ev.deviceId, (devMap.get(ev.deviceId) ?? 0) + 1);
+    }
+    return byBookmark;
+  });
+
+  readonly usageSummaryMap = computed(() => {
+    const personal = this.personalDeviceIdSet();
+    const eventsByBm = this.eventCountsByBookmark();
+    const summaries = new Map<string, UsageSummary>();
+    for (const bm of this.bookmarks()) {
+      summaries.set(bm.id, getUsageSummary(bm, personal, eventsByBm.get(bm.id)));
+    }
+    return summaries;
+  });
+
+  readonly duplicateTagGroups = computed(() => findDuplicateTagGroups(this.tags()));
+
+  readonly duplicateBookmarkGroups = computed(() => findDuplicateBookmarkGroups(this.bookmarks()));
+
+  readonly totalDuplicateGroupCount = computed(
+    () => this.duplicateTagGroups().length + this.duplicateBookmarkGroups().length,
+  );
+
   readonly whenReady: Promise<void>;
 
   constructor() {
@@ -101,6 +147,17 @@ export class LibraryStore {
 
   getTagById(id: string): Tag | undefined {
     return this.tagMap().get(id);
+  }
+
+  getUsageSummaryForBookmark(bookmark: Bookmark): UsageSummary {
+    return (
+      this.usageSummaryMap().get(bookmark.id) ??
+      getUsageSummary(
+        bookmark,
+        this.personalDeviceIdSet(),
+        this.eventCountsByBookmark().get(bookmark.id),
+      )
+    );
   }
 
   resolveBookmarkTags(bookmark: Bookmark): Tag[] {
@@ -128,6 +185,11 @@ export class LibraryStore {
       draft.collections,
     );
     const now = Date.now();
+    const tagUpdatedAt: Record<string, number> = {};
+    for (const tid of tagIds) {
+      tagUpdatedAt[tid] = now;
+    }
+
     const bookmark: Bookmark = {
       id: createId(),
       url: normalizedUrl,
@@ -140,6 +202,12 @@ export class LibraryStore {
       deletedAt: null,
       usage: {},
       createdBy: this._deviceId(),
+      fieldUpdatedAt: {
+        url: now,
+        title: now,
+        description: now,
+      },
+      ...(tagIds.length > 0 ? { tagUpdatedAt } : {}),
     };
 
     if (createdTags.length > 0) {
@@ -170,6 +238,8 @@ export class LibraryStore {
       draft.collections,
     );
     const nextTagSet = new Set(nextTagIds);
+    const prevTagSet = new Set(existing.tagIds);
+    const now = Date.now();
 
     // Record tags removed locally so peer sync never re-adds them; clear any tag re-added locally.
     const nextRemovedSet = new Set(existing.removedTagIds.filter((tid) => !nextTagSet.has(tid)));
@@ -179,14 +249,48 @@ export class LibraryStore {
       }
     }
 
+    // Track per-tag mutation timestamps so concurrent personal tag edits merge cleanly
+    const nextTagUpdatedAt: Record<string, number> = { ...(existing.tagUpdatedAt ?? {}) };
+    for (const tid of nextTagIds) {
+      if (!prevTagSet.has(tid)) {
+        nextTagUpdatedAt[tid] = now;
+      } else if (nextTagUpdatedAt[tid] === undefined) {
+        nextTagUpdatedAt[tid] = existing.updatedAt;
+      }
+    }
+    for (const tid of existing.tagIds) {
+      if (!nextTagSet.has(tid)) {
+        nextTagUpdatedAt[tid] = now;
+      }
+    }
+
+    const nextTitle = draft.title.trim() || deriveTitleFromUrl(normalizedUrl);
+    const nextDesc = draft.description.trim();
+    const prevFields = existing.fieldUpdatedAt;
+
+    const urlChanged = normalizedUrl !== existing.url;
+    const titleChanged = nextTitle !== existing.title;
+    const descChanged = nextDesc !== existing.description;
+
     const updated: Bookmark = {
       ...existing,
       url: normalizedUrl,
-      title: draft.title.trim() || deriveTitleFromUrl(normalizedUrl),
-      description: draft.description.trim(),
+      title: nextTitle,
+      description: nextDesc,
       tagIds: nextTagIds,
       removedTagIds: Array.from(nextRemovedSet),
-      updatedAt: Date.now(),
+      updatedAt: now,
+      fieldUpdatedAt: {
+        url: urlChanged ? now : (prevFields?.url ?? existing.updatedAt),
+        title: titleChanged ? now : (prevFields?.title ?? existing.updatedAt),
+        description: descChanged ? now : (prevFields?.description ?? existing.updatedAt),
+        ...(descChanged
+          ? { descriptionPrevHash: hashText(existing.description) }
+          : prevFields?.descriptionPrevHash
+            ? { descriptionPrevHash: prevFields.descriptionPrevHash }
+            : {}),
+      },
+      ...(Object.keys(nextTagUpdatedAt).length > 0 ? { tagUpdatedAt: nextTagUpdatedAt } : {}),
     };
 
     if (createdTags.length > 0) {
@@ -225,14 +329,25 @@ export class LibraryStore {
     }
 
     const deviceId = this._deviceId();
-    const nextCount = (existing.usage[deviceId] ?? 0) + 1;
+    const now = Date.now();
+    const event: UsageEvent = {
+      id: createId(),
+      bookmarkId: id,
+      deviceId,
+      usedAt: now,
+    };
+
+    this._usageEvents.update((list) => [...list, event]);
+    await this.db.putUsageEvent(event);
+
+    const eventCount = this.eventCountsByBookmark().get(id)?.get(deviceId) ?? 1;
+    const nextCount = Math.max((existing.usage[deviceId] ?? 0) + 1, eventCount);
     const updated: Bookmark = {
       ...existing,
       usage: {
         ...existing.usage,
         [deviceId]: nextCount,
       },
-      updatedAt: Date.now(),
     };
 
     this._rawBookmarks.update((list) => list.map((b) => (b.id === id ? updated : b)));
@@ -255,6 +370,7 @@ export class LibraryStore {
       createdAt: now,
       updatedAt: now,
       deletedAt: null,
+      descriptionUpdatedAt: now,
     };
 
     this._rawTags.update((list) => [...list, tag]);
@@ -274,12 +390,24 @@ export class LibraryStore {
       throw new Error('Label is required.');
     }
 
+    const now = Date.now();
+    const nextDesc = draft.description.trim();
+    const descChanged = nextDesc !== existing.description;
+
     const updated: Tag = {
       ...existing,
       label,
-      description: draft.description.trim(),
+      description: nextDesc,
       isCollection: draft.isCollection,
-      updatedAt: Date.now(),
+      updatedAt: now,
+      descriptionUpdatedAt: descChanged
+        ? now
+        : (existing.descriptionUpdatedAt ?? existing.updatedAt),
+      ...(descChanged
+        ? { descriptionPrevHash: hashText(existing.description) }
+        : existing.descriptionPrevHash
+          ? { descriptionPrevHash: existing.descriptionPrevHash }
+          : {}),
     };
 
     this._rawTags.update((list) => list.map((t) => (t.id === id ? updated : t)));
@@ -303,6 +431,292 @@ export class LibraryStore {
 
     this._rawTags.update((list) => list.map((t) => (t.id === id ? tombstoned : t)));
     await this.db.putTag(tombstoned);
+  }
+
+  /**
+   * Merges duplicate tags into a single chosen tag:
+   * - Keeps `keepTagId` (preserving its label casing and `isCollection`).
+   * - Fills `description` only if the kept tag has none yet.
+   * - Rewrites all bookmarks referencing any duplicate tag ID to point to `keepTagId`.
+   * - Soft-deletes the duplicate tags.
+   */
+  async mergeDuplicateTags(
+    keepTagId: string,
+    duplicateTagIds: readonly string[],
+  ): Promise<{ bookmarksUpdated: number; tagsRemoved: number }> {
+    await this.whenReady;
+    const dupSet = new Set(duplicateTagIds.filter((id) => id !== keepTagId));
+    if (dupSet.size === 0) {
+      return { bookmarksUpdated: 0, tagsRemoved: 0 };
+    }
+
+    const rawTags = this._rawTags();
+    const keepTag = rawTags.find((t) => t.id === keepTagId && t.deletedAt === null);
+    if (!keepTag) {
+      return { bookmarksUpdated: 0, tagsRemoved: 0 };
+    }
+
+    const dupTags = rawTags.filter((t) => dupSet.has(t.id) && t.deletedAt === null);
+    if (dupTags.length === 0) {
+      return { bookmarksUpdated: 0, tagsRemoved: 0 };
+    }
+
+    const now = Date.now();
+    const fallbackDesc =
+      keepTag.description || dupTags.find((t) => t.description.trim())?.description.trim() || '';
+
+    const tagsToPersist: Tag[] = [];
+    const nextTags = rawTags.map((tag) => {
+      if (tag.id === keepTagId) {
+        if (fallbackDesc !== tag.description) {
+          const updated: Tag = {
+            ...tag,
+            description: fallbackDesc,
+            updatedAt: now,
+            descriptionUpdatedAt: now,
+            descriptionPrevHash: hashText(tag.description),
+          };
+          tagsToPersist.push(updated);
+          return updated;
+        }
+        return tag;
+      }
+      if (dupSet.has(tag.id) && tag.deletedAt === null) {
+        const tombstoned: Tag = {
+          ...tag,
+          deletedAt: now,
+          updatedAt: now,
+        };
+        tagsToPersist.push(tombstoned);
+        return tombstoned;
+      }
+      return tag;
+    });
+
+    const bookmarksToPersist: Bookmark[] = [];
+    const nextBookmarks = this._rawBookmarks().map((bm) => {
+      const referencesDup =
+        bm.tagIds.some((tid) => dupSet.has(tid)) ||
+        bm.removedTagIds.some((tid) => dupSet.has(tid)) ||
+        Object.keys(bm.tagUpdatedAt ?? {}).some((tid) => dupSet.has(tid));
+
+      if (!referencesDup) {
+        return bm;
+      }
+
+      const nextTagIds = Array.from(
+        new Set(bm.tagIds.map((tid) => (dupSet.has(tid) ? keepTagId : tid))),
+      );
+      const activeSet = new Set(nextTagIds);
+      const nextRemoved = Array.from(
+        new Set(
+          bm.removedTagIds
+            .map((tid) => (dupSet.has(tid) ? keepTagId : tid))
+            .filter((tid) => !activeSet.has(tid)),
+        ),
+      );
+
+      let nextTagUpdatedAt: Record<string, number> | undefined;
+      if (bm.tagUpdatedAt) {
+        const remapped: Record<string, number> = {};
+        for (const [tid, ts] of Object.entries(bm.tagUpdatedAt)) {
+          const target = dupSet.has(tid) ? keepTagId : tid;
+          remapped[target] = Math.max(remapped[target] ?? 0, ts);
+        }
+        nextTagUpdatedAt = remapped;
+      }
+
+      const updated: Bookmark = {
+        ...bm,
+        tagIds: nextTagIds,
+        removedTagIds: nextRemoved,
+        updatedAt: now,
+        ...(nextTagUpdatedAt ? { tagUpdatedAt: nextTagUpdatedAt } : {}),
+      };
+      bookmarksToPersist.push(updated);
+      return updated;
+    });
+
+    this._rawTags.set(nextTags);
+    if (tagsToPersist.length > 0) {
+      await this.db.putTags(tagsToPersist);
+    }
+
+    if (bookmarksToPersist.length > 0) {
+      this._rawBookmarks.set(nextBookmarks);
+      await this.db.putBookmarks(bookmarksToPersist);
+    }
+
+    return {
+      bookmarksUpdated: bookmarksToPersist.length,
+      tagsRemoved: dupTags.length,
+    };
+  }
+
+  /**
+   * Merges duplicate bookmarks sharing the same URL into a single chosen bookmark:
+   * - Keeps `keepBookmarkId` (preserving its URL, title, and ID).
+   * - Fills `description` if the kept bookmark has none yet.
+   * - Carries over tags from the discarded duplicates (add-only, respecting `removedTagIds`).
+   * - Rewrites all `usage_events` referencing discarded IDs to `keepBookmarkId` and preserves usage totals.
+   * - Soft-deletes the duplicate bookmarks.
+   */
+  async mergeDuplicateBookmarks(
+    keepBookmarkId: string,
+    duplicateBookmarkIds: readonly string[],
+  ): Promise<{ bookmarksRemoved: number; eventsReassigned: number }> {
+    await this.whenReady;
+    const dupSet = new Set(duplicateBookmarkIds.filter((id) => id !== keepBookmarkId));
+    if (dupSet.size === 0) {
+      return { bookmarksRemoved: 0, eventsReassigned: 0 };
+    }
+
+    const rawBookmarks = this._rawBookmarks();
+    const keepBm = rawBookmarks.find((b) => b.id === keepBookmarkId && b.deletedAt === null);
+    if (!keepBm) {
+      return { bookmarksRemoved: 0, eventsReassigned: 0 };
+    }
+
+    const dupBms = rawBookmarks.filter((b) => dupSet.has(b.id) && b.deletedAt === null);
+    if (dupBms.length === 0) {
+      return { bookmarksRemoved: 0, eventsReassigned: 0 };
+    }
+
+    const now = Date.now();
+    const personal = this.personalDeviceIdSet();
+    const prevEventsByBm = this.eventCountsByBookmark();
+
+    // 1. Rewrite usage_events pointing at discarded bookmarks to keepBookmarkId
+    const eventsToPersist: UsageEvent[] = [];
+    const nextEvents = this._usageEvents().map((ev) => {
+      if (dupSet.has(ev.bookmarkId)) {
+        const reassigned: UsageEvent = { ...ev, bookmarkId: keepBookmarkId };
+        eventsToPersist.push(reassigned);
+        return reassigned;
+      }
+      return ev;
+    });
+
+    // 2. Carry over empty description, add-only tags, and usage totals
+    const fallbackDesc =
+      keepBm.description || dupBms.find((b) => b.description.trim())?.description.trim() || '';
+
+    const incomingTagIds: string[] = [];
+    for (const dup of dupBms) {
+      for (const tid of dup.tagIds) {
+        incomingTagIds.push(tid);
+      }
+    }
+    const mergedTagIds = mergeBookmarkTagsAddOnly(keepBm, incomingTagIds);
+
+    // Combine usage counters cleanly:
+    // - Personal devices: sum legacy non-event remainders + total reassigned event count for keepBookmarkId
+    // - Other devices: Math.max per deviceId (since other peers' clicks aren't in local usage_events)
+    const combinedUsage: Record<string, number> = { ...keepBm.usage };
+    const allInvolved = [keepBm, ...dupBms];
+    const allDeviceIds = new Set<string>();
+    for (const bm of allInvolved) {
+      for (const devId of Object.keys(bm.usage)) {
+        allDeviceIds.add(devId);
+      }
+    }
+    for (const ev of nextEvents) {
+      if (ev.bookmarkId === keepBookmarkId) {
+        allDeviceIds.add(ev.deviceId);
+      }
+    }
+
+    for (const devId of allDeviceIds) {
+      if (personal.has(devId)) {
+        let legacyExtra = 0;
+        for (const bm of allInvolved) {
+          const bmUsage = bm.usage[devId] ?? 0;
+          const bmEventCount = prevEventsByBm.get(bm.id)?.get(devId) ?? 0;
+          if (bmUsage > bmEventCount) {
+            legacyExtra += bmUsage - bmEventCount;
+          }
+        }
+        let reassignedEventCount = 0;
+        for (const ev of nextEvents) {
+          if (ev.bookmarkId === keepBookmarkId && ev.deviceId === devId) {
+            reassignedEventCount++;
+          }
+        }
+        const totalForDev = reassignedEventCount + legacyExtra;
+        if (totalForDev > 0) {
+          combinedUsage[devId] = totalForDev;
+        }
+      } else {
+        let maxOther = combinedUsage[devId] ?? 0;
+        for (const dup of dupBms) {
+          const val = dup.usage[devId] ?? 0;
+          if (val > maxOther) {
+            maxOther = val;
+          }
+        }
+        if (maxOther > 0) {
+          combinedUsage[devId] = maxOther;
+        }
+      }
+    }
+
+    const nextTagUpdatedAt: Record<string, number> = { ...(keepBm.tagUpdatedAt ?? {}) };
+    const prevKeepTagSet = new Set(keepBm.tagIds);
+    for (const tid of mergedTagIds) {
+      if (!prevKeepTagSet.has(tid)) {
+        nextTagUpdatedAt[tid] = now;
+      }
+    }
+
+    const descChanged = fallbackDesc !== keepBm.description;
+    const updatedKeep: Bookmark = {
+      ...keepBm,
+      description: fallbackDesc,
+      tagIds: mergedTagIds,
+      usage: combinedUsage,
+      updatedAt: now,
+      fieldUpdatedAt: {
+        url: keepBm.fieldUpdatedAt?.url ?? keepBm.updatedAt,
+        title: keepBm.fieldUpdatedAt?.title ?? keepBm.updatedAt,
+        description: descChanged ? now : (keepBm.fieldUpdatedAt?.description ?? keepBm.updatedAt),
+        ...(descChanged
+          ? { descriptionPrevHash: hashText(keepBm.description) }
+          : keepBm.fieldUpdatedAt?.descriptionPrevHash
+            ? { descriptionPrevHash: keepBm.fieldUpdatedAt.descriptionPrevHash }
+            : {}),
+      },
+      ...(Object.keys(nextTagUpdatedAt).length > 0 ? { tagUpdatedAt: nextTagUpdatedAt } : {}),
+    };
+
+    const bookmarksToPersist: Bookmark[] = [updatedKeep];
+    const nextBookmarks = rawBookmarks.map((bm) => {
+      if (bm.id === keepBookmarkId) {
+        return updatedKeep;
+      }
+      if (dupSet.has(bm.id) && bm.deletedAt === null) {
+        const tombstoned: Bookmark = {
+          ...bm,
+          deletedAt: now,
+          updatedAt: now,
+        };
+        bookmarksToPersist.push(tombstoned);
+        return tombstoned;
+      }
+      return bm;
+    });
+
+    if (eventsToPersist.length > 0) {
+      this._usageEvents.set(nextEvents);
+      await this.db.putUsageEvents(eventsToPersist);
+    }
+
+    this._rawBookmarks.set(nextBookmarks);
+    await this.db.putBookmarks(bookmarksToPersist);
+
+    return {
+      bookmarksRemoved: dupBms.length,
+      eventsReassigned: eventsToPersist.length,
+    };
   }
 
   async importBookmarkDrafts(
@@ -394,6 +808,8 @@ export class LibraryStore {
       deviceId: this._deviceId(),
       bookmarks: this._rawBookmarks(),
       tags: this._rawTags(),
+      usageEvents: this._usageEvents(),
+      personalDeviceIds: this._personalDeviceIds(),
     };
   }
 
@@ -404,6 +820,8 @@ export class LibraryStore {
 
     let incomingBookmarks: readonly Bookmark[];
     let incomingTags: readonly Tag[];
+    let incomingUsageEvents: readonly UsageEvent[] | undefined;
+    let incomingPersonalDeviceIds: readonly string[] | undefined;
 
     if (backup.version === 1) {
       const migrated = migrateV1Data(
@@ -416,6 +834,8 @@ export class LibraryStore {
     } else if (backup.version === 2) {
       incomingBookmarks = backup.bookmarks ?? [];
       incomingTags = backup.tags ?? [];
+      incomingUsageEvents = backup.usageEvents;
+      incomingPersonalDeviceIds = backup.personalDeviceIds;
     } else {
       throw new Error('Unsupported backup format version.');
     }
@@ -424,6 +844,8 @@ export class LibraryStore {
       {
         bookmarks: this._rawBookmarks(),
         tags: this._rawTags(),
+        usageEvents: this._usageEvents(),
+        personalDeviceIds: this._personalDeviceIds(),
       },
       {
         version: 2,
@@ -432,6 +854,8 @@ export class LibraryStore {
         sentAt: backup.exportedAt || Date.now(),
         bookmarks: incomingBookmarks,
         tags: incomingTags,
+        ...(incomingUsageEvents ? { usageEvents: incomingUsageEvents } : {}),
+        ...(incomingPersonalDeviceIds ? { personalDeviceIds: incomingPersonalDeviceIds } : {}),
       },
       { kind: 'personal' },
     );
@@ -446,6 +870,16 @@ export class LibraryStore {
       await this.db.putBookmarks(result.changedBookmarks);
     }
 
+    if (result.changedUsageEvents.length > 0) {
+      this._usageEvents.set(result.usageEvents);
+      await this.db.putUsageEvents(result.changedUsageEvents);
+    }
+
+    if (result.personalDeviceIdsChanged) {
+      this._personalDeviceIds.set(result.personalDeviceIds);
+      await this.db.setMeta(PERSONAL_DEVICES_META_KEY, result.personalDeviceIds);
+    }
+
     return {
       bookmarksMerged: result.changedBookmarks.length,
       tagsMerged: result.changedTags.length,
@@ -458,6 +892,8 @@ export class LibraryStore {
       {
         bookmarks: this._rawBookmarks(),
         tags: this._rawTags(),
+        usageEvents: this._usageEvents(),
+        personalDeviceIds: this._personalDeviceIds(),
       },
       scope,
       this._deviceId(),
@@ -470,6 +906,8 @@ export class LibraryStore {
       {
         bookmarks: this._rawBookmarks(),
         tags: this._rawTags(),
+        usageEvents: this._usageEvents(),
+        personalDeviceIds: this._personalDeviceIds(),
       },
       incoming,
       scope,
@@ -485,6 +923,16 @@ export class LibraryStore {
       await this.db.putBookmarks(result.changedBookmarks);
     }
 
+    if (result.changedUsageEvents.length > 0) {
+      this._usageEvents.set(result.usageEvents);
+      await this.db.putUsageEvents(result.changedUsageEvents);
+    }
+
+    if (result.personalDeviceIdsChanged) {
+      this._personalDeviceIds.set(result.personalDeviceIds);
+      await this.db.setMeta(PERSONAL_DEVICES_META_KEY, result.personalDeviceIds);
+    }
+
     return result.summary;
   }
 
@@ -494,6 +942,8 @@ export class LibraryStore {
       {
         bookmarks: this._rawBookmarks(),
         tags: this._rawTags(),
+        usageEvents: this._usageEvents(),
+        personalDeviceIds: this._personalDeviceIds(),
       },
       scope,
     );
@@ -508,6 +958,8 @@ export class LibraryStore {
       {
         bookmarks: this._rawBookmarks(),
         tags: this._rawTags(),
+        usageEvents: this._usageEvents(),
+        personalDeviceIds: this._personalDeviceIds(),
       },
       incoming,
       scope,
@@ -537,27 +989,65 @@ export class LibraryStore {
       }
     }
 
-    // Add-only Tag save: add unknown tags locally, NEVER overwrite existing personal labels.
+    // Add-only Tag save with lowercase-label deduplication:
+    // - Preserve existing local label casing & isCollection (never promote).
+    // - Only fill tag description when local has none.
     const tagMap = new Map(this._rawTags().map((t) => [t.id, t]));
-    const incomingTagMap = new Map(incomingTags.map((t) => [t.id, t]));
-    if (collectionTag) {
-      incomingTagMap.set(collectionTag.id, { ...collectionTag, isCollection: true, deletedAt: null });
+    const activeLocalTagByKey = new Map<string, Tag>();
+    for (const tag of tagMap.values()) {
+      if (tag.deletedAt === null) {
+        const key = normalizeTagLookupKey(tag.label);
+        if (!activeLocalTagByKey.has(key)) {
+          activeLocalTagByKey.set(key, tag);
+        }
+      }
     }
 
+    const incomingTagMap = new Map(incomingTags.map((t) => [t.id, t]));
+    if (collectionTag && !incomingTagMap.has(collectionTag.id)) {
+      incomingTagMap.set(collectionTag.id, { ...collectionTag, deletedAt: null });
+    }
+
+    const tagIdRemap = new Map<string, string>();
     const tagsToPersist: Tag[] = [];
+    let tagsAdded = 0;
+
     for (const tid of neededTagIds) {
-      if (tagMap.has(tid)) {
+      const candidate = incomingTagMap.get(tid);
+      const localById = tagMap.get(tid);
+      const activeById = localById && localById.deletedAt === null ? localById : undefined;
+      const localByKey = candidate
+        ? activeLocalTagByKey.get(normalizeTagLookupKey(candidate.label))
+        : undefined;
+      const matched = activeById ?? localByKey;
+
+      if (matched) {
+        tagIdRemap.set(tid, matched.id);
+        if (candidate && !matched.description && candidate.description) {
+          const enriched: Tag = {
+            ...matched,
+            description: candidate.description,
+            updatedAt: Math.max(matched.updatedAt, candidate.updatedAt),
+          };
+          tagMap.set(matched.id, enriched);
+          activeLocalTagByKey.set(normalizeTagLookupKey(enriched.label), enriched);
+          tagsToPersist.push(enriched);
+        }
         continue;
       }
-      const candidate = incomingTagMap.get(tid);
+
       if (candidate) {
         const cleanTag: Tag = {
           ...candidate,
-          isCollection: collectionTag ? candidate.id === collectionTag.id : false,
+          isCollection: collectionTag
+            ? candidate.id === collectionTag.id && candidate.isCollection
+            : false,
           deletedAt: null,
         };
         tagMap.set(cleanTag.id, cleanTag);
+        activeLocalTagByKey.set(normalizeTagLookupKey(cleanTag.label), cleanTag);
         tagsToPersist.push(cleanTag);
+        tagsAdded++;
       }
     }
 
@@ -572,28 +1062,58 @@ export class LibraryStore {
 
     if (approvedBookmarks.length > 0) {
       const bmMap = new Map(this._rawBookmarks().map((b) => [b.id, b]));
+      const bmByUrl = new Map<string, Bookmark>();
+      for (const bm of bmMap.values()) {
+        const key = normalizeUrl(bm.url) ?? bm.url;
+        const existing = bmByUrl.get(key);
+        if (!existing || (existing.deletedAt !== null && bm.deletedAt === null)) {
+          bmByUrl.set(key, bm);
+        }
+      }
       const toPersist: Bookmark[] = [];
 
       for (const item of approvedBookmarks) {
-        const existing = bmMap.get(item.id);
+        const remappedTagIds = Array.from(
+          new Set(item.tagIds.map((tid) => tagIdRemap.get(tid) ?? tid)),
+        );
+        const existingById = bmMap.get(item.id);
+        const normalizedItemUrl = normalizeUrl(item.url) ?? item.url;
+        const existingByUrl = bmByUrl.get(normalizedItemUrl);
+        const existing = existingById ?? existingByUrl;
+
         if (!existing) {
+          if (item.deletedAt !== null) {
+            continue;
+          }
           const fresh: Bookmark = {
             ...item,
+            url: normalizedItemUrl,
+            tagIds: remappedTagIds,
             removedTagIds: [],
           };
           bmMap.set(fresh.id, fresh);
+          bmByUrl.set(normalizedItemUrl, fresh);
           toPersist.push(fresh);
-          if (fresh.deletedAt === null) {
-            bookmarksAdded++;
-          }
+          bookmarksAdded++;
         } else {
+          if (existing.deletedAt !== null) {
+            // Stay deleted locally
+            continue;
+          }
+          const sameUrl = (normalizeUrl(existing.url) ?? existing.url) === normalizedItemUrl;
           const merged: Bookmark = {
-            ...item,
-            tagIds: mergeBookmarkTagsAddOnly(existing, item.tagIds),
+            ...existing,
+            url: sameUrl ? existing.url : item.url,
+            title: sameUrl ? existing.title : item.title,
+            description: existing.description || item.description,
+            tagIds: mergeBookmarkTagsAddOnly(existing, remappedTagIds),
             removedTagIds: existing.removedTagIds,
+            deletedAt: existingById ? item.deletedAt : existing.deletedAt,
+            updatedAt: Math.max(existing.updatedAt, item.updatedAt),
             usage: mergeUsageCounters(existing.usage, item.usage),
           };
           bmMap.set(merged.id, merged);
+          bmByUrl.set(normalizeUrl(merged.url) ?? merged.url, merged);
           toPersist.push(merged);
           if (existing.deletedAt === null && merged.deletedAt !== null) {
             bookmarksDeleted++;
@@ -613,7 +1133,7 @@ export class LibraryStore {
       bookmarksAdded,
       bookmarksUpdated,
       bookmarksDeleted,
-      tagsAdded: tagsToPersist.length,
+      tagsAdded,
     };
   }
 
@@ -700,10 +1220,22 @@ export class LibraryStore {
     }
     this._deviceId.set(deviceId);
 
-    const [bookmarks, tags] = await Promise.all([
+    const savedPersonalIds = await this.db.getMeta<string[]>(PERSONAL_DEVICES_META_KEY);
+    const personalIds = Array.from(
+      new Set([deviceId, ...(Array.isArray(savedPersonalIds) ? savedPersonalIds : [])]),
+    );
+    if (!savedPersonalIds || personalIds.length !== savedPersonalIds.length) {
+      await this.db.setMeta(PERSONAL_DEVICES_META_KEY, personalIds);
+    }
+    this._personalDeviceIds.set(personalIds);
+
+    const [bookmarks, tags, usageEvents] = await Promise.all([
       this.db.getAllBookmarks(),
       this.db.getAllTags(),
+      this.db.getAllUsageEvents(),
     ]);
+
+    this._usageEvents.set(usageEvents);
 
     const hasLegacyBookmarks = bookmarks.some((b) =>
       Array.isArray((b as unknown as LegacyV1Bookmark).tags),
@@ -712,10 +1244,7 @@ export class LibraryStore {
       const migrated = migrateV1Data(bookmarks, [], tags);
       this._rawBookmarks.set(migrated.bookmarks);
       this._rawTags.set(migrated.tags);
-      await Promise.all([
-        this.db.putTags(migrated.tags),
-        this.db.putBookmarks(migrated.bookmarks),
-      ]);
+      await Promise.all([this.db.putTags(migrated.tags), this.db.putBookmarks(migrated.bookmarks)]);
     } else {
       this._rawBookmarks.set(
         bookmarks.map((b) => ({

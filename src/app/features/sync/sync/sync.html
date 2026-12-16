@@ -4,8 +4,8 @@
       <div>
         <h1 id="sync-heading">P2P Sync &amp; Sharing</h1>
         <p>
-          Open an encrypted room for your own devices (automatic merge) or a group meeting
-          (review incoming links before merging).
+          Open an encrypted room for your own devices (automatic merge) or a group meeting (review
+          incoming links before merging).
         </p>
       </div>
       <div class="header-badges">
@@ -71,13 +71,7 @@
               <label for="invite-link-input">
                 Room invite link (scan on your phone or share with participants)
               </label>
-              <input
-                id="invite-link-input"
-                type="url"
-                class="code-box"
-                readonly
-                [value]="url"
-              />
+              <input id="invite-link-input" type="url" class="code-box" readonly [value]="url" />
               <p class="field-hint">
                 Keep this page open while others join. Each peer connects in a short WebRTC burst
                 and closes immediately after—leaving this page closes the room.
@@ -217,8 +211,9 @@
                     </div>
 
                     <p class="readable-url">
-                      <span class="url-host">{{ item.readableHost }}</span
-                      ><span class="url-path">{{ item.readablePath }}</span>
+                      <span class="url-host">{{ item.readableHost }}</span><span class="url-path">{{
+                        item.readablePath
+                      }}</span>
                     </p>
 
                     @if (item.kind === 'changed' && item.previous) {
@@ -266,8 +261,10 @@
           <div>
             <strong>Personal library (All your devices)</strong>
             <p>
-              Unsupervised many-to-many burst sync across every device that opens the room link
-              ({{ store.bookmarks().length }} links, {{ store.tags().length }} tags).
+              Unsupervised many-to-many burst sync across every device that opens the room link ({{
+                store.bookmarks().length
+              }}
+              links, {{ store.tags().length }} tags).
             </p>
           </div>
         </label>
@@ -338,7 +335,11 @@
           [disabled]="!canStartSession()"
           (click)="startSyncSession()"
         >
-          {{ session.status() === 'creating-offer' ? 'Opening encrypted room...' : 'Start sync session' }}
+          {{
+            session.status() === 'creating-offer'
+              ? 'Opening encrypted room...'
+              : 'Start sync session'
+          }}
         </button>
       </div>
     </article>
@@ -478,7 +479,11 @@
             @if (preview.scope.kind === 'personal') {
               <span>Personal Library Sync</span>
             } @else {
-              <span>Collection “{{ preview.scope.collectionLabel || preview.scope.collectionId }}”</span>
+              <span
+                >Collection “{{
+                  preview.scope.collectionLabel || preview.scope.collectionId
+                }}”</span
+              >
             }
           </div>
         }

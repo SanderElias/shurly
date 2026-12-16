@@ -1,4 +1,4 @@
-import { Bookmark } from './bookmark.model';
+import { Bookmark, UsageEvent } from './bookmark.model';
 import { Tag } from './tag.model';
 
 /**
@@ -40,6 +40,10 @@ export interface SyncSnapshot {
   readonly sentAt: number;
   readonly bookmarks: readonly Bookmark[];
   readonly tags: readonly Tag[];
+  /** Personal-sync-only private usage event log; never populated in shared collection snapshots. */
+  readonly usageEvents?: readonly UsageEvent[];
+  /** Personal-sync-only set of device IDs belonging to the user. */
+  readonly personalDeviceIds?: readonly string[];
 }
 
 export interface SyncMergeSummary {

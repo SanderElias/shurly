@@ -160,7 +160,9 @@ test.describe('3-way Personal Library P2P Sync', () => {
                 .locator('dd')
                 .textContent()
                 .catch(() => '0');
-              return Number(updatedText?.trim() ?? '0') >= 1 && Number(deletedText?.trim() ?? '0') >= 1;
+              return (
+                Number(updatedText?.trim() ?? '0') >= 1 && Number(deletedText?.trim() ?? '0') >= 1
+              );
             },
             { timeout: 30_000 },
           )

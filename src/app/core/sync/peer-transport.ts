@@ -46,7 +46,10 @@ export function encodeChunkedFrames(
 }
 
 export class FrameAssembler {
-  private readonly inflight = new Map<string, { total: number; received: number; parts: string[] }>();
+  private readonly inflight = new Map<
+    string,
+    { total: number; received: number; parts: string[] }
+  >();
 
   push(rawFrame: string): PeerProtocolMessage | null {
     const parsed = JSON.parse(rawFrame) as Record<string, unknown>;
@@ -59,7 +62,14 @@ export class FrameAssembler {
     const total = Number(parsed['total']);
     const data = String(parsed['data'] ?? '');
 
-    if (!id || !Number.isInteger(index) || !Number.isInteger(total) || total <= 0 || index < 0 || index >= total) {
+    if (
+      !id ||
+      !Number.isInteger(index) ||
+      !Number.isInteger(total) ||
+      total <= 0 ||
+      index < 0 ||
+      index >= total
+    ) {
       throw new Error('Malformed sync chunk received.');
     }
 

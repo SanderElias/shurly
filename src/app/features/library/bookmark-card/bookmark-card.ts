@@ -1,6 +1,7 @@
 import { Component, computed, input, output } from '@angular/core';
 import {
   Bookmark,
+  UsageSummary,
   extractHostname,
   getUsageSummary,
 } from '../../../core/models/bookmark.model';
@@ -21,6 +22,7 @@ export class BookmarkCard {
   readonly bookmark = input.required<Bookmark>();
   readonly tags = input<readonly Tag[]>([]);
   readonly deviceId = input<string>('');
+  readonly usageSummary = input<UsageSummary | null>(null);
   readonly activeTagIds = input<readonly string[]>([]);
 
   readonly tagSelected = output<Tag>();
@@ -29,7 +31,9 @@ export class BookmarkCard {
   readonly deleteRequested = output<Bookmark>();
 
   protected readonly hostname = computed(() => extractHostname(this.bookmark().url));
-  protected readonly usage = computed(() => getUsageSummary(this.bookmark(), this.deviceId()));
+  protected readonly usage = computed(
+    () => this.usageSummary() ?? getUsageSummary(this.bookmark(), this.deviceId()),
+  );
   protected readonly formattedDate = computed(() =>
     DATE_FORMATTER.format(this.bookmark().createdAt),
   );

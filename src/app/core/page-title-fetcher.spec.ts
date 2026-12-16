@@ -61,10 +61,7 @@ describe('PageTitleFetcher', () => {
     ).toBe('https://meta.example.com/title?url=https%3A%2F%2Fangular.dev%2F');
 
     expect(
-      buildTitleEndpointRequestUrl(
-        'https://meta.example.com/get?u={url}',
-        'https://angular.dev/',
-      ),
+      buildTitleEndpointRequestUrl('https://meta.example.com/get?u={url}', 'https://angular.dev/'),
     ).toBe('https://meta.example.com/get?u=https%3A%2F%2Fangular.dev%2F');
   });
 

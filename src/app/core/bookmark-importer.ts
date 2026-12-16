@@ -1,4 +1,9 @@
-import { BookmarkDraft, normalizeTags, normalizeUrl, parseTagsInput } from './models/bookmark.model';
+import {
+  BookmarkDraft,
+  normalizeTags,
+  normalizeUrl,
+  parseTagsInput,
+} from './models/bookmark.model';
 
 const IGNORED_FOLDER_NAMES = new Set([
   'bookmarks',
@@ -87,7 +92,10 @@ export function parseNetscapeBookmarksHtml(html: string): BookmarkDraft[] {
  * Extracts a usable URL from Web Share Target query params.
  * Android apps often put the URL inside `text` rather than `url`.
  */
-export function extractSharedUrl(urlParam: string, textParam: string): {
+export function extractSharedUrl(
+  urlParam: string,
+  textParam: string,
+): {
   url: string;
   remainingText: string;
 } {

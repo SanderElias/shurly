@@ -1125,11 +1125,7 @@ export class SyncSession implements OnDestroy {
     setTimeout(() => this.teardownManualPeer(), ACK_FLUSH_DELAY_MS);
   }
 
-  private recordMergeSummary(
-    summary: SyncMergeSummary,
-    sentBookmarks = 0,
-    sentTags = 0,
-  ): void {
+  private recordMergeSummary(summary: SyncMergeSummary, sentBookmarks = 0, sentTags = 0): void {
     const prev = this._lastSummary();
     this._lastSummary.set({
       bookmarksAdded: (prev?.bookmarksAdded ?? 0) + summary.bookmarksAdded,

@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a bug in ShURLy (sync, mobile layout, storage, import, PWA, etc.)
+labels: ['bug']
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click '...'
+        3. Observe '...'
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Library / Bookmarks
+        - Tags & Collections
+        - P2P Sync (Personal)
+        - P2P Sync (Shared Collection)
+        - Mobile / PWA / Share Target
+        - Tools / Import / Duplicates
+        - Other
+  - type: input
+    id: environment
+    attributes:
+      label: Browser(s) & Device(s)
+      placeholder: 'e.g., Firefox 135 on Linux + Chrome on Android (Pixel 8)'
+    validations:
+      required: true

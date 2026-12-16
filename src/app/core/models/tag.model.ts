@@ -6,6 +6,8 @@ export interface Tag {
   readonly createdAt: number;
   readonly updatedAt: number;
   readonly deletedAt: number | null;
+  readonly descriptionUpdatedAt?: number;
+  readonly descriptionPrevHash?: string;
 }
 
 export interface TagDraft {

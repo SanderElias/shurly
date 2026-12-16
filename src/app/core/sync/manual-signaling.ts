@@ -22,7 +22,9 @@ function base64UrlToBytes(encoded: string): Uint8Array {
   return bytes;
 }
 
-async function compressBytes(input: Uint8Array): Promise<{ compressed: boolean; data: Uint8Array }> {
+async function compressBytes(
+  input: Uint8Array,
+): Promise<{ compressed: boolean; data: Uint8Array }> {
   if (typeof CompressionStream === 'undefined') {
     return { compressed: false, data: input };
   }
