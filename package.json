@@ -10,7 +10,8 @@
     "test": "ng test",
     "test:e2e": "playwright test",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "check:deps": "node -e \"const pkg = require('./package.json'); const allowed = new Set(['open-props', 'rxjs', 'tslib']); const bad = Object.keys(pkg.dependencies || {}).filter((d) => !d.startsWith('@angular/') && !allowed.has(d)); if (bad.length) { console.error('Disallowed runtime dependencies (No Third Parties rule):', bad.join(', ')); process.exit(1); }\""
   },
   "private": true,
   "packageManager": "pnpm@12.18.0",

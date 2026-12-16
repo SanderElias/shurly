@@ -32,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Enforce no third-party runtime dependencies
+        run: pnpm run check:deps
+
       - name: Check formatting
         run: pnpm run format:check
 

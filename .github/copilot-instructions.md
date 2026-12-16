@@ -4,6 +4,19 @@ You are reviewing or contributing to **ShURLy**, a local-first, browser-native U
 
 ---
 
+## What NOT to Flag (Handled by CI & Angular 22 Defaults)
+
+Do **not** waste review comments on things CI already enforces deterministically or on outdated Angular assumptions:
+
+- **Do not check syntax, compilation, TypeScript types, missing imports, Prettier formatting, or test execution**: GitHub Actions (`verify` + `e2e`) already runs `check:deps`, `format:check`, strict TypeScript / Angular AOT `ng build`, Vitest unit tests, and Playwright E2E tests on every PR. Do not attempt to run tests or claim code "won't compile".
+- **Do not flag Angular 22 syntax or defaults**: This repo runs **Angular 22** (`@angular/core ^22.2.0`).
+  - **NEVER** ask to add `standalone: true` (default since Angular 19/20; explicitly omitted here).
+  - **NEVER** ask to add `changeDetection: ChangeDetectionStrategy.OnPush` (default in Angular 22; explicitly omitted here).
+  - **NEVER** flag `@Service()`, Signal Forms (`@angular/forms/signals`, `form()`, `submit()`, `[formField]`), `linkedSignal()`, `input()`/`output()`/`model()`, or native control flow (`@if`, `@for`, `@switch`, `@let`) as invalid or non-compiling.
+- **Focus your review strictly on high-value human/architectural judgment**: the "No Third Parties" spirit (e.g. external trackers/CDNs/SDKs), privacy isolation in Shared Collection Sync, subtle sync/merge/dedup edge cases, security (XSS/SSRF/crypto), mobile ergonomics (`360px`+), accessibility (WCAG AA), and IndexedDB migration safety.
+
+---
+
 ## Core Values & Strict Enforcement Rules
 
 ### 1. Strict "No Third Parties" Rule (HIGHEST PRIORITY)
