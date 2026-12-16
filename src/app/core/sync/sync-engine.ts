@@ -111,6 +111,8 @@ function bookmarksEqual(a: Bookmark, b: Bookmark): boolean {
     a.url === b.url &&
     a.title === b.title &&
     a.description === b.description &&
+    (a.imageUrl ?? '') === (b.imageUrl ?? '') &&
+    (a.iconUrl ?? '') === (b.iconUrl ?? '') &&
     a.createdAt === b.createdAt &&
     a.updatedAt === b.updatedAt &&
     a.deletedAt === b.deletedAt &&
@@ -122,6 +124,8 @@ function bookmarksEqual(a: Bookmark, b: Bookmark): boolean {
     (a.fieldUpdatedAt?.description ?? 0) === (b.fieldUpdatedAt?.description ?? 0) &&
     (a.fieldUpdatedAt?.descriptionPrevHash ?? '') ===
       (b.fieldUpdatedAt?.descriptionPrevHash ?? '') &&
+    (a.fieldUpdatedAt?.imageUrl ?? 0) === (b.fieldUpdatedAt?.imageUrl ?? 0) &&
+    (a.fieldUpdatedAt?.iconUrl ?? 0) === (b.fieldUpdatedAt?.iconUrl ?? 0) &&
     recordNumbersEqual(a.tagUpdatedAt, b.tagUpdatedAt)
   );
 }
@@ -169,6 +173,12 @@ function sanitizeIncomingBookmark(incoming: Bookmark): Bookmark | null {
           incoming.fieldUpdatedAt.descriptionPrevHash
             ? { descriptionPrevHash: incoming.fieldUpdatedAt.descriptionPrevHash }
             : {}),
+          ...(Number.isFinite(incoming.fieldUpdatedAt.imageUrl)
+            ? { imageUrl: incoming.fieldUpdatedAt.imageUrl }
+            : {}),
+          ...(Number.isFinite(incoming.fieldUpdatedAt.iconUrl)
+            ? { iconUrl: incoming.fieldUpdatedAt.iconUrl }
+            : {}),
         }
       : undefined;
 
@@ -185,11 +195,18 @@ function sanitizeIncomingBookmark(incoming: Bookmark): Bookmark | null {
     }
   }
 
+  const sanitizedImageUrl =
+    typeof incoming.imageUrl === 'string' ? normalizeUrl(incoming.imageUrl) : null;
+  const sanitizedIconUrl =
+    typeof incoming.iconUrl === 'string' ? normalizeUrl(incoming.iconUrl) : null;
+
   return {
     id: incoming.id.trim(),
     url: normalizedUrl,
     title: incoming.title?.trim() || deriveTitleFromUrl(normalizedUrl),
     description: incoming.description?.trim() ?? '',
+    ...(sanitizedImageUrl ? { imageUrl: sanitizedImageUrl } : {}),
+    ...(sanitizedIconUrl ? { iconUrl: sanitizedIconUrl } : {}),
     tagIds: uniqueStrings(incoming.tagIds ?? []),
     removedTagIds: uniqueStrings(incoming.removedTagIds ?? []),
     createdAt,
@@ -551,6 +568,36 @@ function mergePersonalBookmarkPair(
     incoming.fieldUpdatedAt?.descriptionPrevHash,
   );
 
+  const localImageAt = local.fieldUpdatedAt?.imageUrl ?? local.updatedAt;
+  const incImageAt = incoming.fieldUpdatedAt?.imageUrl ?? incoming.updatedAt;
+  const imageUrl = isUrlCollision
+    ? local.imageUrl && incoming.imageUrl
+      ? incImageAt > localImageAt
+        ? incoming.imageUrl
+        : local.imageUrl
+      : (local.imageUrl ?? incoming.imageUrl)
+    : incImageAt !== localImageAt
+      ? incImageAt > localImageAt
+        ? incoming.imageUrl
+        : local.imageUrl
+      : (incoming.imageUrl ?? local.imageUrl);
+  const imageUrlAt = Math.max(localImageAt, incImageAt);
+
+  const localIconAt = local.fieldUpdatedAt?.iconUrl ?? local.updatedAt;
+  const incIconAt = incoming.fieldUpdatedAt?.iconUrl ?? incoming.updatedAt;
+  const iconUrl = isUrlCollision
+    ? local.iconUrl && incoming.iconUrl
+      ? incIconAt > localIconAt
+        ? incoming.iconUrl
+        : local.iconUrl
+      : (local.iconUrl ?? incoming.iconUrl)
+    : incIconAt !== localIconAt
+      ? incIconAt > localIconAt
+        ? incoming.iconUrl
+        : local.iconUrl
+      : (incoming.iconUrl ?? local.iconUrl);
+  const iconUrlAt = Math.max(localIconAt, incIconAt);
+
   const mergedTags = mergeBookmarkTagsPersonal(local, incoming, isUrlCollision);
 
   // Deletion LWW for same-ID records
@@ -576,6 +623,8 @@ function mergePersonalBookmarkPair(
     url,
     title,
     description: mergedDesc.description,
+    ...(imageUrl ? { imageUrl } : {}),
+    ...(iconUrl ? { iconUrl } : {}),
     tagIds: mergedTags.tagIds,
     removedTagIds: mergedTags.removedTagIds,
     createdAt,
@@ -588,6 +637,8 @@ function mergePersonalBookmarkPair(
       title: titleAt,
       description: mergedDesc.updatedAt,
       ...(mergedDesc.prevHash ? { descriptionPrevHash: mergedDesc.prevHash } : {}),
+      imageUrl: imageUrlAt,
+      iconUrl: iconUrlAt,
     },
     ...(mergedTags.tagUpdatedAt ? { tagUpdatedAt: mergedTags.tagUpdatedAt } : {}),
   };
@@ -1204,10 +1255,15 @@ export function mergeSyncSnapshot(
       }
 
       const nextDescription = localByUrl.description || clean.description;
+      const nextImageUrl = localByUrl.imageUrl || clean.imageUrl;
+      const nextIconUrl = localByUrl.iconUrl || clean.iconUrl;
       const mergedTagIds = mergeBookmarkTagsAddOnly(localByUrl, remappedTagIds);
       const mergedUsage = mergeUsageCounters(localByUrl.usage, clean.usage);
       const contentChanged =
-        nextDescription !== localByUrl.description || !setsEqual(localByUrl.tagIds, mergedTagIds);
+        nextDescription !== localByUrl.description ||
+        (nextImageUrl ?? '') !== (localByUrl.imageUrl ?? '') ||
+        (nextIconUrl ?? '') !== (localByUrl.iconUrl ?? '') ||
+        !setsEqual(localByUrl.tagIds, mergedTagIds);
       const usageChanged = !usageEquals(localByUrl.usage, mergedUsage);
 
       for (const tid of mergedTagIds) {
@@ -1218,6 +1274,8 @@ export function mergeSyncSnapshot(
         const merged: Bookmark = {
           ...localByUrl,
           description: nextDescription,
+          ...(nextImageUrl ? { imageUrl: nextImageUrl } : {}),
+          ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
           tagIds: mergedTagIds,
           usage: mergedUsage,
           updatedAt: contentChanged
@@ -1254,11 +1312,15 @@ export function mergeSyncSnapshot(
 
       const incomingWins = clean.updatedAt > localById.updatedAt;
       const mergedTagIds = mergeBookmarkTagsAddOnly(localById, remappedTagIds);
+      const nextImageUrl = localById.imageUrl || clean.imageUrl;
+      const nextIconUrl = localById.iconUrl || clean.iconUrl;
       const merged: Bookmark = {
         ...localById,
         url: incomingWins ? clean.url : localById.url,
         title: incomingWins ? clean.title : localById.title,
         description: localById.description || clean.description,
+        ...(nextImageUrl ? { imageUrl: nextImageUrl } : {}),
+        ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
         tagIds: mergedTagIds,
         usage: mergeUsageCounters(localById.usage, clean.usage),
         updatedAt: Math.max(localById.updatedAt, clean.updatedAt),
@@ -1349,7 +1411,7 @@ export function computeScopeStateHash(state: LibraryStateSnapshot, scope: SyncSc
   for (const bm of [...snapshot.bookmarks].sort((a, b) => a.id.localeCompare(b.id))) {
     const usageTotal = Object.values(bm.usage).reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
     parts.push(
-      `b:${bm.id}:${bm.updatedAt}:${bm.deletedAt ?? 0}:${bm.url}:${bm.title}:${bm.description}:${bm.tagIds.join(',')}:${usageTotal}`,
+      `b:${bm.id}:${bm.updatedAt}:${bm.deletedAt ?? 0}:${bm.url}:${bm.title}:${bm.description}:${bm.imageUrl ?? ''}:${bm.iconUrl ?? ''}:${bm.tagIds.join(',')}:${usageTotal}`,
     );
   }
   if (scope.kind === 'personal') {
@@ -1420,6 +1482,9 @@ export function computeSyncReviewDiff(
     const urlChanged = previous.url !== candidate.url;
     const titleChanged = previous.title !== candidate.title;
     const descChanged = previous.description !== candidate.description;
+    const mediaChanged =
+      (previous.imageUrl ?? '') !== (candidate.imageUrl ?? '') ||
+      (previous.iconUrl ?? '') !== (candidate.iconUrl ?? '');
     const tagsChanged = !setsEqual(previous.tagIds, candidate.tagIds);
     const deletedNow = previous.deletedAt === null && candidate.deletedAt !== null;
     const restoredNow = previous.deletedAt !== null && candidate.deletedAt === null;
@@ -1428,6 +1493,7 @@ export function computeSyncReviewDiff(
       !urlChanged &&
       !titleChanged &&
       !descChanged &&
+      !mediaChanged &&
       !tagsChanged &&
       !deletedNow &&
       !restoredNow

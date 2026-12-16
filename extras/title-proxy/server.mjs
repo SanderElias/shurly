@@ -37,19 +37,71 @@ function extractTitle(html) {
   return null;
 }
 
-async function fetchPageTitle(rawUrl) {
+function resolveSafeMediaUrl(raw, baseUrl) {
+  if (!raw) return null;
+  const cleaned = decodeHtmlEntities(raw).trim();
+  if (!cleaned) return null;
+  try {
+    const parsed = new URL(cleaned, baseUrl);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      PRIVATE_HOST_RE.test(parsed.hostname)
+    ) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function extractImage(html, baseUrl) {
+  const patterns = [
+    /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i,
+    /<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i,
+    /<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image(?::src)?["']/i,
+  ];
+  for (const re of patterns) {
+    const match = html.match(re)?.[1];
+    const resolved = resolveSafeMediaUrl(match, baseUrl);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+function extractIcon(html, baseUrl) {
+  const links = html.match(/<link\b[^>]*>/gi) ?? [];
+  let apple = null;
+  for (const tag of links) {
+    const rel = tag.match(/\brel=["']([^"']+)["']/i)?.[1]?.toLowerCase() ?? '';
+    const href = tag.match(/\bhref=["']([^"']+)["']/i)?.[1] ?? '';
+    if (!href) continue;
+    const tokens = rel.split(/\s+/);
+    if (tokens.includes('icon')) {
+      const resolved = resolveSafeMediaUrl(href, baseUrl);
+      if (resolved) return resolved;
+    } else if (!apple && tokens.includes('apple-touch-icon')) {
+      apple = resolveSafeMediaUrl(href, baseUrl);
+    }
+  }
+  return apple ?? resolveSafeMediaUrl('/favicon.ico', baseUrl);
+}
+
+async function fetchPageMetadata(rawUrl) {
+  const empty = { title: null, image: null, icon: null };
   let target;
   try {
     target = new URL(rawUrl);
   } catch {
-    return null;
+    return empty;
   }
 
   if (target.protocol !== 'http:' && target.protocol !== 'https:') {
-    return null;
+    return empty;
   }
   if (PRIVATE_HOST_RE.test(target.hostname)) {
-    return null;
+    return empty;
   }
 
   const controller = new AbortController();
@@ -65,34 +117,39 @@ async function fetchPageTitle(rawUrl) {
       },
     });
 
-    if (!res.ok) return null;
+    if (!res.ok) return empty;
     const contentType = res.headers.get('content-type') ?? '';
-    if (contentType && !/html|xml/i.test(contentType)) return null;
+    if (contentType && !/html|xml/i.test(contentType)) return empty;
 
+    const finalUrl = res.url || target.href;
+    let html = '';
     const reader = res.body?.getReader();
     if (!reader) {
-      return extractTitle((await res.text()).slice(0, MAX_HTML_BYTES));
-    }
-
-    const decoder = new TextDecoder();
-    let html = '';
-    let bytes = 0;
-    try {
-      while (bytes < MAX_HTML_BYTES) {
-        const { done, value } = await reader.read();
-        if (done || !value) break;
-        bytes += value.byteLength;
-        html += decoder.decode(value, { stream: true });
-        if (/<\/head>/i.test(html) || /<\/title>/i.test(html)) break;
+      html = (await res.text()).slice(0, MAX_HTML_BYTES);
+    } else {
+      const decoder = new TextDecoder();
+      let bytes = 0;
+      try {
+        while (bytes < MAX_HTML_BYTES) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          bytes += value.byteLength;
+          html += decoder.decode(value, { stream: true });
+          if (/<\/head>/i.test(html)) break;
+        }
+        html += decoder.decode();
+      } finally {
+        await reader.cancel().catch(() => undefined);
       }
-      html += decoder.decode();
-    } finally {
-      await reader.cancel().catch(() => undefined);
     }
 
-    return extractTitle(html);
+    return {
+      title: extractTitle(html),
+      image: extractImage(html, finalUrl),
+      icon: extractIcon(html, finalUrl),
+    };
   } catch {
-    return null;
+    return empty;
   } finally {
     clearTimeout(timer);
   }
@@ -117,13 +174,13 @@ const server = http.createServer(async (req, res) => {
   }
 
   const targetUrl = reqUrl.searchParams.get('url') ?? '';
-  const title = await fetchPageTitle(targetUrl);
+  const metadata = await fetchPageMetadata(targetUrl);
 
   res.writeHead(200, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'public, max-age=3600',
   });
-  res.end(JSON.stringify({ title }));
+  res.end(JSON.stringify(metadata));
 });
 
 server.listen(PORT, () => {

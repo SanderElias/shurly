@@ -4,6 +4,7 @@ import { deriveTitleFromUrl } from './models/bookmark.model';
 import {
   PageTitleFetcher,
   buildTitleEndpointRequestUrl,
+  extractMetadataFromHtml,
   extractTitleFromHtml,
 } from './page-title-fetcher';
 import { SettingsStore } from './settings-store';
@@ -105,5 +106,50 @@ describe('PageTitleFetcher', () => {
     );
     expect(deriveTitleFromUrl('https://youtu.be/dQw4w9WgXcQ')).toBe('youtu.be');
     expect(deriveTitleFromUrl('https://open-props.style/')).toBe('open-props.style');
+  });
+
+  it('extracts relative og:image and favicon URLs and rejects unsafe schemes', () => {
+    const html = `<!doctype html><html><head>
+      <title>Angular Guide</title>
+      <meta property="og:image" content="/assets/preview.png">
+      <link rel="icon" href="/icons/favicon.svg">
+    </head></html>`;
+
+    expect(extractMetadataFromHtml(html, 'https://angular.dev/overview')).toEqual({
+      title: 'Angular Guide',
+      imageUrl: 'https://angular.dev/assets/preview.png',
+      iconUrl: 'https://angular.dev/icons/favicon.svg',
+    });
+
+    const unsafeHtml = `<html><head>
+      <meta property="og:image" content="javascript:alert(1)">
+      <link rel="icon" href="data:image/svg+xml,<svg/>">
+    </head></html>`;
+    expect(extractMetadataFromHtml(unsafeHtml, 'https://example.com/page')).toEqual({
+      title: null,
+      imageUrl: null,
+      iconUrl: 'https://example.com/favicon.ico',
+    });
+  });
+
+  it('returns title, imageUrl, and iconUrl from JSON lookup endpoints', async () => {
+    settings.setTitleEndpointUrl('/api/title');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          title: 'Open Props',
+          image: 'https://open-props.style/og.png',
+          icon: '/favicon.ico',
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+
+    const meta = await service.fetchMetadata('https://open-props.style/');
+    expect(meta).toEqual({
+      title: 'Open Props',
+      imageUrl: 'https://open-props.style/og.png',
+      iconUrl: 'https://open-props.style/favicon.ico',
+    });
   });
 });

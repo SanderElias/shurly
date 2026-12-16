@@ -1,16 +1,92 @@
-<article class="bookmark-card card">
+<article class="bookmark-card card" [class.has-preview]="showPreviewSlot()">
+  @if (showPreviewSlot()) {
+    <a
+      class="card-thumb"
+      [href]="bookmark().url"
+      target="_blank"
+      rel="noopener noreferrer"
+      [attr.aria-label]="'Open ' + bookmark().title"
+      (click)="onOpenLink()"
+    >
+      @if (!network.isOnline()) {
+        <span class="thumb-placeholder is-offline" title="Offline — preview unavailable">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M2 2l20 20" />
+            <path d="M8.5 8.5A5 5 0 0 0 7 18h10a4 4 0 0 0 .88-.1" />
+            <path d="M18.94 14.94A4 4 0 0 0 17 8h-1.26A7 7 0 0 0 9.1 5.1" />
+          </svg>
+          <span>Offline</span>
+        </span>
+      } @else if (!imageFailed()) {
+        <img
+          class="thumb-img"
+          [src]="previewImageUrl()"
+          loading="lazy"
+          decoding="async"
+          referrerpolicy="no-referrer"
+          alt=""
+          (error)="imageFailed.set(true)"
+        />
+      } @else {
+        <span class="thumb-placeholder" title="Preview image unavailable">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <circle cx="8.5" cy="9.5" r="1.5" />
+            <path d="M21 15l-4.5-4.5L9 18" />
+          </svg>
+        </span>
+      }
+    </a>
+  }
+
   <div class="card-main">
     <div class="card-header">
-      <a
-        class="bookmark-title"
-        [href]="bookmark().url"
-        target="_blank"
-        rel="noopener noreferrer"
-        (click)="onOpenLink()"
-      >
-        {{ bookmark().title }}
-      </a>
-      <span class="bookmark-host">{{ hostname() }}</span>
+      <span class="favicon-slot" aria-hidden="true">
+        @if (!settings.showPreviewImages()) {
+          <svg class="favicon-placeholder" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18" />
+            <path d="M12 3a13 13 0 0 1 0 18 13 13 0 0 1 0-18z" />
+          </svg>
+        } @else if (!network.isOnline()) {
+          <svg class="favicon-placeholder is-offline" viewBox="0 0 24 24">
+            <path d="M2 2l20 20" />
+            <path d="M8.5 8.5A5 5 0 0 0 7 18h10a4 4 0 0 0 .88-.1" />
+            <path d="M18.94 14.94A4 4 0 0 0 17 8h-1.26A7 7 0 0 0 9.1 5.1" />
+          </svg>
+        } @else if (resolvedIconUrl() && !iconFailed()) {
+          <img
+            class="bookmark-favicon"
+            [src]="resolvedIconUrl()"
+            width="18"
+            height="18"
+            loading="lazy"
+            decoding="async"
+            referrerpolicy="no-referrer"
+            alt=""
+            (error)="iconFailed.set(true)"
+          />
+        } @else {
+          <svg class="favicon-placeholder" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18" />
+            <path d="M12 3a13 13 0 0 1 0 18 13 13 0 0 1 0-18z" />
+          </svg>
+        }
+      </span>
+
+      <div class="card-heading">
+        <a
+          class="bookmark-title"
+          [href]="bookmark().url"
+          target="_blank"
+          rel="noopener noreferrer"
+          (click)="onOpenLink()"
+        >
+          {{ bookmark().title }}
+        </a>
+        <span class="bookmark-host">{{ hostname() }}</span>
+      </div>
     </div>
 
     @if (bookmark().description) {

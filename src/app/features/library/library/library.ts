@@ -113,6 +113,8 @@ export class Library {
         url: editing.url,
         title: editing.title,
         description: editing.description,
+        imageUrl: editing.imageUrl ?? '',
+        iconUrl: editing.iconUrl ?? '',
         tags: resolved.filter((t) => !t.isCollection).map((t) => t.label),
         collectionIds: resolved.filter((t) => t.isCollection).map((t) => t.id),
       };

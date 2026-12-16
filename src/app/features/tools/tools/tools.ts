@@ -134,6 +134,11 @@ export class Tools {
     );
   }
 
+  protected togglePreviewImages(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.settings.setShowPreviewImages(input.checked);
+  }
+
   protected saveTitleEndpoint(event: Event): void {
     event.preventDefault();
     this.endpointMessage.set('');
