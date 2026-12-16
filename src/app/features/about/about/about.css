@@ -55,7 +55,7 @@
 .prior-grid,
 .principles-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
   gap: var(--size-4);
 }
 
@@ -93,14 +93,22 @@
   font-size: var(--font-size-0);
 }
 
-.roadmap-card {
+.roadmap-card,
+.community-card {
   display: grid;
   gap: var(--size-3);
 }
 
-.roadmap-card h2 {
+.roadmap-card h2,
+.community-card h2 {
   margin: 0;
   font-size: var(--font-size-3);
+}
+
+.community-copy {
+  margin: 0;
+  color: var(--text-2);
+  line-height: var(--font-lineheight-3);
 }
 
 .roadmap-list {

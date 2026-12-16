@@ -62,14 +62,14 @@ export class About {
         'Your collection lives in IndexedDB directly on your device and hydrates into memory for instant search and offline access. No account, no mandatory backend, and no cloud shutdown can take your links away.',
     },
     {
-      title: 'Tags first, Collections as living groups',
+      title: 'Tags first, Collections as opt-in views',
       summary:
-        'Keeping del.icio.us’s best idea, links are never trapped in a single folder. A Collection is simply a named group of tags matching any bookmark carrying at least one of those tags—without silently rewriting your tags.',
+        'Keeping del.icio.us’s best idea, links are never trapped in a single folder. Promote any tag into a Collection to curate focused views locally and opt links in explicitly when sharing—while keeping your own labels, casing, and descriptions personal.',
     },
     {
       title: 'Direct P2P sharing with strict privacy isolation',
       summary:
-        'ShURLy is designed around peer-to-peer sync so you can keep your own devices in sync and share read-only or collaborative collections directly—without exposing the rest of your private library to anyone else.',
+        'Sync your full library across your own devices, or share a single Collection peer-to-peer with an unchecked-by-default review checklist—without exposing unrelated links or your personal visit history.',
     },
     {
       title: 'Web standards & minimal dependencies',

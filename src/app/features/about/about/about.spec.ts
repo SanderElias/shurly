@@ -17,10 +17,14 @@ describe('About', () => {
     await fixture.whenStable();
   });
 
-  it('renders prior art and design principles', () => {
+  it('renders prior art, design principles, and GitHub links', () => {
     expect(component).toBeTruthy();
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('del.icio.us');
     expect(el.textContent).toContain('Browser-first & local-first');
+    expect(el.querySelector('a[href="https://github.com/SanderElias/shurly"]')).toBeTruthy();
+    expect(
+      el.querySelector('a[href="https://github.com/SanderElias/shurly/issues/new/choose"]'),
+    ).toBeTruthy();
   });
 });
