@@ -31,4 +31,42 @@ describe('SettingsStore', () => {
   it('rejects non-http(s) URLs', () => {
     expect(() => store.setTitleEndpointUrl('javascript:alert(1)')).toThrow();
   });
+
+  it('saves, toggles, rotates, and clears Personal Live Sync profiles', () => {
+    expect(store.personalLiveSync()).toBeNull();
+    expect(store.liveSyncProfiles()).toEqual([]);
+
+    const saved = store.savePersonalLiveSync({
+      enabled: true,
+      secret: 'abcdefghijklmnopqrstuvwxyz123456',
+      customRelayUrl: 'wss://broker.example.com/mqtt',
+    });
+
+    expect(saved.enabled).toBe(true);
+    expect(saved.customRelayUrl).toBe('wss://broker.example.com/mqtt');
+    expect(store.personalLiveSync()).toEqual(saved);
+    expect(store.liveSyncProfiles()).toHaveLength(1);
+
+    const paused = store.setPersonalLiveSyncEnabled(false);
+    expect(paused?.enabled).toBe(false);
+
+    const rotated = store.rotatePersonalLiveSyncSecret();
+    expect(rotated.secret).not.toBe(saved.secret);
+    expect(rotated.secret.length).toBeGreaterThanOrEqual(24);
+
+    store.clearPersonalLiveSync();
+    expect(store.personalLiveSync()).toBeNull();
+    expect(store.liveSyncProfiles()).toEqual([]);
+  });
+
+  it('rejects invalid sync secrets and non-wss custom relays', () => {
+    expect(() => store.savePersonalLiveSync({ enabled: true, secret: 'too-short' })).toThrow();
+    expect(() =>
+      store.savePersonalLiveSync({
+        enabled: true,
+        secret: 'abcdefghijklmnopqrstuvwxyz123456',
+        customRelayUrl: 'http://192.168.1.10:8083/mqtt',
+      }),
+    ).toThrow();
+  });
 });

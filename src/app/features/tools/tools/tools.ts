@@ -1,7 +1,10 @@
 import { DOCUMENT } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, signal } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { FormField, form, submit, validate } from '@angular/forms/signals';
 import { DomSanitizer, SafeUrl } from '@angular/platform-browser';
+import { ActivatedRoute } from '@angular/router';
+import { of } from 'rxjs';
 import { parseNetscapeBookmarksHtml } from '../../../core/bookmark-importer';
 import { DuplicateBookmarkGroup, DuplicateTagGroup } from '../../../core/duplicate-finder';
 import { LibraryStore } from '../../../core/library-store';
@@ -9,10 +12,24 @@ import { AnyLibraryBackup } from '../../../core/models/library-backup.model';
 import { PageTitleFetcher } from '../../../core/page-title-fetcher';
 import { SHURLY_PROTOCOL_SCHEME } from '../../../core/protocol-handler';
 import { PwaInstallService } from '../../../core/pwa-install';
-import { SettingsStore, isValidTitleEndpoint } from '../../../core/settings-store';
+import {
+  SettingsStore,
+  isValidCustomRelayUrl,
+  isValidTitleEndpoint,
+  isValidVaultSecret,
+} from '../../../core/settings-store';
+import { PersonalLiveSyncService } from '../../../core/sync/personal-live-sync';
+import {
+  LiveSyncPairingInfo,
+  buildLiveSyncPairingUrl,
+  extractLiveSyncPairing,
+  extractLiveSyncPairingFromHash,
+  generateVaultSecret,
+} from '../../../core/sync/vault-protocol';
+import { QrCode } from '../../../shared/qr-code/qr-code';
 
 @Component({
-  imports: [FormField],
+  imports: [FormField, QrCode],
   selector: 'app-tools',
   styleUrl: './tools.css',
   templateUrl: './tools.html',
@@ -20,10 +37,15 @@ import { SettingsStore, isValidTitleEndpoint } from '../../../core/settings-stor
 export class Tools {
   protected readonly store = inject(LibraryStore);
   protected readonly settings = inject(SettingsStore);
+  protected readonly liveSync = inject(PersonalLiveSyncService);
   protected readonly pwaInstall = inject(PwaInstallService);
   private readonly titleFetcher = inject(PageTitleFetcher);
   private readonly doc = inject(DOCUMENT);
   private readonly sanitizer = inject(DomSanitizer);
+  private readonly route = inject(ActivatedRoute, { optional: true });
+
+  private readonly routeFragment = toSignal(this.route?.fragment ?? of(null));
+  private handledPairingSecret = '';
 
   protected readonly installMessage = signal('');
   protected readonly protocolMessage = signal('');
@@ -41,6 +63,106 @@ export class Tools {
   protected readonly endpointMessage = signal('');
   protected readonly endpointError = signal('');
   protected readonly testingEndpoint = signal(false);
+
+  protected readonly liveSyncMessage = signal('');
+  protected readonly liveSyncError = signal('');
+  protected readonly showLiveSyncSecret = signal(false);
+  protected readonly pendingPairing = signal<LiveSyncPairingInfo | null>(null);
+
+  protected readonly liveSyncModel = signal({
+    enabled: this.settings.personalLiveSync()?.enabled ?? true,
+    secret: this.settings.personalLiveSync()?.secret ?? '',
+    customRelayUrl: this.settings.personalLiveSync()?.customRelayUrl ?? '',
+  });
+
+  protected readonly liveSyncForm = form(this.liveSyncModel, (schema) => {
+    validate(schema.secret, ({ value }) => {
+      const raw = value().trim();
+      if (!raw) {
+        return { kind: 'required', message: 'Enter or generate a sync secret.' };
+      }
+      const extracted = extractLiveSyncPairing(raw);
+      return extracted && isValidVaultSecret(extracted.secret)
+        ? undefined
+        : {
+            kind: 'invalidSecret',
+            message: 'Enter a valid 24–128 character secret or paste a ShURLy pairing link.',
+          };
+    });
+    validate(schema.customRelayUrl, ({ value }) =>
+      isValidCustomRelayUrl(value())
+        ? undefined
+        : {
+            kind: 'invalidRelay',
+            message: 'Enter a valid wss:// relay URL (or ws://localhost for local dev).',
+          },
+    );
+  });
+
+  protected readonly liveSyncStatusLabel = computed(() => {
+    switch (this.liveSync.status()) {
+      case 'disabled':
+        return 'Disabled';
+      case 'connecting':
+        return 'Connecting...';
+      case 'waiting-server':
+        return 'Waiting for server';
+      case 'syncing':
+        return 'Syncing...';
+      case 'synced':
+        return 'Synced';
+      case 'offline':
+        return 'Offline';
+      case 'error':
+        return 'Error';
+      default:
+        return 'Idle';
+    }
+  });
+
+  protected readonly liveSyncStatusBadgeClass = computed(() => {
+    switch (this.liveSync.status()) {
+      case 'synced':
+      case 'syncing':
+        return 'badge badge--brand';
+      case 'waiting-server':
+      case 'offline':
+      case 'connecting':
+        return 'badge badge--changed';
+      case 'error':
+        return 'badge badge--danger';
+      default:
+        return 'badge badge--readonly';
+    }
+  });
+
+  protected readonly liveSyncPairingUrl = computed(() => {
+    const profile = this.settings.personalLiveSync();
+    if (!profile) {
+      return '';
+    }
+    const origin = this.doc.location?.origin || 'https://shurly.selias.dev';
+    return buildLiveSyncPairingUrl(origin, profile.secret, profile.customRelayUrl);
+  });
+
+  protected readonly liveSyncServerCommand = computed(() => {
+    const profile = this.settings.personalLiveSync();
+    if (!profile) {
+      return '';
+    }
+    const relayPrefix = profile.customRelayUrl ? `RELAYS=${profile.customRelayUrl} ` : '';
+    return `SHURLY_SECRET=${profile.secret} ${relayPrefix}node extras/sync-peer/server.mjs`;
+  });
+
+  protected readonly liveSyncMaskedCommand = computed(() => {
+    const profile = this.settings.personalLiveSync();
+    if (!profile) {
+      return '';
+    }
+    const relayPrefix = profile.customRelayUrl ? `RELAYS=${profile.customRelayUrl} ` : '';
+    const masked = `${profile.secret.slice(0, 4)}…${profile.secret.slice(-4)}`;
+    return `SHURLY_SECRET=${masked} ${relayPrefix}node extras/sync-peer/server.mjs`;
+  });
 
   protected readonly endpointModel = signal({
     url: this.settings.titleEndpointUrl(),
@@ -60,6 +182,24 @@ export class Tools {
   protected readonly canRegisterProtocol = computed(
     () => typeof globalThis.navigator?.registerProtocolHandler === 'function',
   );
+
+  constructor() {
+    effect(() => {
+      const fragment = this.routeFragment() ?? this.doc.location?.hash ?? '';
+      const pairing = extractLiveSyncPairingFromHash(fragment);
+      if (pairing && pairing.secret !== this.handledPairingSecret) {
+        this.handledPairingSecret = pairing.secret;
+        this.pendingPairing.set(pairing);
+        // Strip the secret from the address bar immediately so it doesn't linger in history.
+        try {
+          const path = `${this.doc.location?.pathname ?? '/tools'}${this.doc.location?.search ?? ''}`;
+          globalThis.window?.history?.replaceState?.(null, '', path);
+        } catch {
+          // Ignore restricted history APIs.
+        }
+      }
+    });
+  }
 
   protected readonly bookmarkletCode = computed(() => {
     const base = this.doc.location?.origin || 'https://shurly.selias.dev';
@@ -189,6 +329,124 @@ export class Tools {
     } finally {
       this.testingEndpoint.set(false);
     }
+  }
+
+  protected generateLiveSyncSecret(): void {
+    const secret = generateVaultSecret();
+    this.liveSyncModel.update((m) => ({ ...m, secret, enabled: true }));
+    this.liveSyncError.set('');
+    this.liveSyncMessage.set('Generated a new 256-bit secret. Click Save to activate live sync.');
+  }
+
+  protected toggleShowLiveSyncSecret(): void {
+    this.showLiveSyncSecret.update((v) => !v);
+  }
+
+  protected saveLiveSyncConfig(event: Event): void {
+    event.preventDefault();
+    this.liveSyncMessage.set('');
+    this.liveSyncError.set('');
+
+    submit(this.liveSyncForm, async () => {
+      try {
+        const model = this.liveSyncModel();
+        const extracted = extractLiveSyncPairing(model.secret);
+        if (!extracted) {
+          throw new Error('Enter a valid 24–128 character secret or pairing link.');
+        }
+        const customRelayUrl = model.customRelayUrl.trim() || extracted.customRelayUrl;
+        const saved = this.settings.savePersonalLiveSync({
+          enabled: model.enabled,
+          secret: extracted.secret,
+          customRelayUrl,
+        });
+        this.liveSyncModel.set({
+          enabled: saved.enabled,
+          secret: saved.secret,
+          customRelayUrl: saved.customRelayUrl,
+        });
+        this.pendingPairing.set(null);
+        this.liveSyncMessage.set(
+          saved.enabled
+            ? 'Personal live sync saved and enabled.'
+            : 'Personal live sync saved (currently paused).',
+        );
+      } catch (err) {
+        this.liveSyncError.set(
+          err instanceof Error ? err.message : 'Could not save live sync settings.',
+        );
+      }
+    });
+  }
+
+  protected acceptPendingPairing(): void {
+    const pairing = this.pendingPairing();
+    if (!pairing) {
+      return;
+    }
+    const saved = this.settings.savePersonalLiveSync({
+      enabled: true,
+      secret: pairing.secret,
+      customRelayUrl: pairing.customRelayUrl,
+    });
+    this.liveSyncModel.set({
+      enabled: saved.enabled,
+      secret: saved.secret,
+      customRelayUrl: saved.customRelayUrl,
+    });
+    this.pendingPairing.set(null);
+    this.liveSyncError.set('');
+    this.liveSyncMessage.set('Paired with your Personal Sync Server and enabled live sync.');
+  }
+
+  protected dismissPendingPairing(): void {
+    this.pendingPairing.set(null);
+  }
+
+  protected async triggerLiveSyncNow(): Promise<void> {
+    this.liveSyncError.set('');
+    this.liveSyncMessage.set('Checking with your sync server...');
+    await this.liveSync.syncNow();
+  }
+
+  protected rotateLiveSyncSecret(): void {
+    const rotated = this.settings.rotatePersonalLiveSyncSecret();
+    this.liveSyncModel.set({
+      enabled: rotated.enabled,
+      secret: rotated.secret,
+      customRelayUrl: rotated.customRelayUrl,
+    });
+    this.liveSyncError.set('');
+    this.liveSyncMessage.set(
+      'Rotated to a fresh secret. Update SHURLY_SECRET on your home server and re-pair your other devices.',
+    );
+  }
+
+  protected clearLiveSyncConfig(): void {
+    this.settings.clearPersonalLiveSync();
+    this.liveSyncModel.set({ enabled: true, secret: '', customRelayUrl: '' });
+    this.showLiveSyncSecret.set(false);
+    this.pendingPairing.set(null);
+    this.liveSyncError.set('');
+    this.liveSyncMessage.set('Personal live sync removed from this device.');
+  }
+
+  protected async copyLiveSyncCommand(): Promise<void> {
+    const cmd = this.liveSyncServerCommand();
+    if (!cmd) return;
+    await this.copyToClipboard(
+      cmd,
+      'Sync peer command copied! Run it on your home server (Node.js 22+).',
+    );
+  }
+
+  protected async copyLiveSyncPairingLink(): Promise<void> {
+    const url = this.liveSyncPairingUrl();
+    if (!url) return;
+    await this.copyToClipboard(
+      url,
+      'Pairing link copied! Open it on another device to connect it to your sync server.',
+    );
   }
 
   protected async installApp(): Promise<void> {
