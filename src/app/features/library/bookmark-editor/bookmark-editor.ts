@@ -1,4 +1,14 @@
-import { Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  linkedSignal,
+  output,
+  signal,
+  untracked,
+} from '@angular/core';
 import { FormField, form, required, submit, validate } from '@angular/forms/signals';
 import { BookmarkDraft, normalizeUrl } from '../../../core/models/bookmark.model';
 import { Tag, normalizeTagLookupKey, parseTagLabelsInput } from '../../../core/models/tag.model';
@@ -8,6 +18,8 @@ interface BookmarkFormModel {
   url: string;
   title: string;
   description: string;
+  imageUrl: string;
+  iconUrl: string;
   tagsText: string;
 }
 
@@ -39,6 +51,8 @@ export class BookmarkEditor {
     url: '',
     title: '',
     description: '',
+    imageUrl: '',
+    iconUrl: '',
     tagsText: '',
   });
 
@@ -53,6 +67,15 @@ export class BookmarkEditor {
         ? undefined
         : { kind: 'invalidUrl', message: 'Enter a valid http(s) URL' };
     });
+    validate(schema.imageUrl, ({ value }) => {
+      const raw = value();
+      if (!raw.trim()) {
+        return undefined;
+      }
+      return normalizeUrl(raw)
+        ? undefined
+        : { kind: 'invalidImageUrl', message: 'Enter a valid http(s) image URL' };
+    });
   });
 
   protected readonly selectedCollectionSet = computed(() => new Set(this.selectedCollectionIds()));
@@ -62,6 +85,14 @@ export class BookmarkEditor {
   protected readonly canFetchTitle = computed(
     () => !this.fetchingTitle() && normalizeUrl(this.model().url) !== null,
   );
+  protected readonly validPreviewImageUrl = computed(() => {
+    const raw = this.model().imageUrl.trim();
+    return raw ? normalizeUrl(raw) : null;
+  });
+  protected readonly previewFailed = linkedSignal({
+    source: () => this.validPreviewImageUrl() ?? '',
+    computation: () => false,
+  });
 
   protected readonly suggestedTags = computed(() => this.availableTags().slice(0, 24));
 
@@ -75,23 +106,32 @@ export class BookmarkEditor {
         url: draft.url ?? '',
         title: draft.title ?? '',
         description: draft.description ?? '',
+        imageUrl: draft.imageUrl ?? '',
+        iconUrl: draft.iconUrl ?? '',
         tagsText: (draft.tags ?? []).join(', '),
       });
 
       if (draft.url && !draft.title?.trim()) {
-        void this.tryFetchTitle(false);
+        untracked(() => {
+          void this.tryFetchMetadata(false);
+        });
       }
     });
   }
 
   protected onUrlBlur(): void {
-    if (!this.model().title.trim()) {
-      void this.tryFetchTitle(false);
+    const m = this.model();
+    if (!m.title.trim()) {
+      void this.tryFetchMetadata(false);
     }
   }
 
   protected async fetchTitleExplicit(): Promise<void> {
-    await this.tryFetchTitle(true);
+    await this.tryFetchMetadata(true);
+  }
+
+  protected clearImageUrl(): void {
+    this.model.update((m) => ({ ...m, imageUrl: '' }));
   }
 
   protected toggleCollection(collectionId: string): void {
@@ -118,15 +158,23 @@ export class BookmarkEditor {
     event.preventDefault();
     submit(this.bookmarkForm, async () => {
       let title = this.model().title.trim();
+      let imageUrl = this.model().imageUrl.trim();
+      let iconUrl = this.model().iconUrl.trim();
       const normalizedUrl = normalizeUrl(this.model().url);
 
       if (!title && normalizedUrl && this.lastAttemptedUrl !== normalizedUrl) {
         this.fetchingTitle.set(true);
         try {
           this.lastAttemptedUrl = normalizedUrl;
-          const fetched = await this.titleFetcher.fetchTitle(normalizedUrl, 2000);
-          if (fetched) {
-            title = fetched;
+          const fetched = await this.titleFetcher.fetchMetadata(normalizedUrl, 2000);
+          if (!title && fetched.title) {
+            title = fetched.title;
+          }
+          if (!imageUrl && fetched.imageUrl) {
+            imageUrl = fetched.imageUrl;
+          }
+          if (!iconUrl && fetched.iconUrl) {
+            iconUrl = fetched.iconUrl;
           }
         } finally {
           this.fetchingTitle.set(false);
@@ -138,13 +186,15 @@ export class BookmarkEditor {
         url: data.url,
         title,
         description: data.description,
+        imageUrl,
+        iconUrl,
         tags: parseTagLabelsInput(data.tagsText),
         collectionIds: this.selectedCollectionIds(),
       });
     });
   }
 
-  private async tryFetchTitle(showUnavailableMessage: boolean): Promise<void> {
+  private async tryFetchMetadata(showUnavailableMessage: boolean): Promise<void> {
     const normalized = normalizeUrl(this.model().url);
     if (!normalized) {
       return;
@@ -155,16 +205,46 @@ export class BookmarkEditor {
 
     this.lastAttemptedUrl = normalized;
     this.fetchingTitle.set(true);
-    this.titleFetchHint.set('Looking up page title...');
+    this.titleFetchHint.set('Looking up page info...');
 
     try {
-      const fetched = await this.titleFetcher.fetchTitle(normalized);
-      if (fetched && (showUnavailableMessage || !this.model().title.trim())) {
-        this.model.update((m) => ({ ...m, title: fetched }));
-        this.titleFetchHint.set('Title fetched from page HTML.');
+      const fetched = await this.titleFetcher.fetchMetadata(normalized);
+      const current = this.model();
+      const nextTitle =
+        fetched.title && (showUnavailableMessage || !current.title.trim())
+          ? fetched.title
+          : current.title;
+      const nextImage =
+        fetched.imageUrl && (showUnavailableMessage || !current.imageUrl.trim())
+          ? fetched.imageUrl
+          : current.imageUrl;
+      const nextIcon =
+        fetched.iconUrl && (showUnavailableMessage || !current.iconUrl.trim())
+          ? fetched.iconUrl
+          : current.iconUrl;
+
+      const updatedAnything =
+        nextTitle !== current.title ||
+        nextImage !== current.imageUrl ||
+        nextIcon !== current.iconUrl;
+
+      if (updatedAnything) {
+        this.model.update((m) => ({
+          ...m,
+          title: nextTitle,
+          imageUrl: nextImage,
+          iconUrl: nextIcon,
+        }));
+        const parts: string[] = [];
+        if (nextTitle !== current.title) parts.push('title');
+        if (nextImage !== current.imageUrl) parts.push('preview image');
+        if (nextIcon !== current.iconUrl && parts.length === 0) parts.push('favicon');
+        this.titleFetchHint.set(
+          parts.length > 0 ? `Fetched ${parts.join(' & ')} from page HTML.` : '',
+        );
       } else if (showUnavailableMessage) {
         this.titleFetchHint.set(
-          'Could not fetch title directly (site blocks browser cross-origin reads).',
+          'Could not fetch page info directly (site blocks browser cross-origin reads).',
         );
       } else {
         this.titleFetchHint.set('');

@@ -37,7 +37,7 @@
         [disabled]="!canFetchTitle()"
         (click)="fetchTitleExplicit()"
       >
-        {{ fetchingTitle() ? 'Fetching...' : 'Fetch title' }}
+        {{ fetchingTitle() ? 'Fetching...' : 'Fetch info' }}
       </button>
     </div>
     <input
@@ -60,6 +60,40 @@
       placeholder="Optional notes, context, or key takeaways..."
       [formField]="bookmarkForm.description"
     ></textarea>
+  </div>
+
+  <div class="field-group">
+    <div class="label-row">
+      <label for="bm-image-url">Preview image URL</label>
+      @if (model().imageUrl.trim()) {
+        <button type="button" class="btn-ghost btn-sm" (click)="clearImageUrl()">Clear</button>
+      }
+    </div>
+    <input
+      id="bm-image-url"
+      type="url"
+      placeholder="Optional — auto-filled from site preview (og:image) when available"
+      [formField]="bookmarkForm.imageUrl"
+    />
+    @if (bookmarkForm.imageUrl().touched() && bookmarkForm.imageUrl().errors().length > 0) {
+      <p class="field-error" role="alert">{{ bookmarkForm.imageUrl().errors()[0].message }}</p>
+    }
+    @if (validPreviewImageUrl(); as previewSrc) {
+      <div class="editor-image-preview">
+        @if (!previewFailed()) {
+          <img
+            [src]="previewSrc"
+            loading="lazy"
+            decoding="async"
+            referrerpolicy="no-referrer"
+            alt="Link preview"
+            (error)="previewFailed.set(true)"
+          />
+        } @else {
+          <span class="preview-fallback">Preview image could not be loaded</span>
+        }
+      </div>
+    }
   </div>
 
   <div class="field-group">

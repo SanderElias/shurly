@@ -190,11 +190,16 @@ export class LibraryStore {
       tagUpdatedAt[tid] = now;
     }
 
+    const normalizedImageUrl = draft.imageUrl?.trim() ? normalizeUrl(draft.imageUrl) : null;
+    const normalizedIconUrl = draft.iconUrl?.trim() ? normalizeUrl(draft.iconUrl) : null;
+
     const bookmark: Bookmark = {
       id: createId(),
       url: normalizedUrl,
       title: draft.title.trim() || deriveTitleFromUrl(normalizedUrl),
       description: draft.description.trim(),
+      ...(normalizedImageUrl ? { imageUrl: normalizedImageUrl } : {}),
+      ...(normalizedIconUrl ? { iconUrl: normalizedIconUrl } : {}),
       tagIds,
       removedTagIds: [],
       createdAt: now,
@@ -206,6 +211,8 @@ export class LibraryStore {
         url: now,
         title: now,
         description: now,
+        imageUrl: now,
+        iconUrl: now,
       },
       ...(tagIds.length > 0 ? { tagUpdatedAt } : {}),
     };
@@ -266,17 +273,35 @@ export class LibraryStore {
 
     const nextTitle = draft.title.trim() || deriveTitleFromUrl(normalizedUrl);
     const nextDesc = draft.description.trim();
+    const nextImageUrl =
+      draft.imageUrl !== undefined
+        ? draft.imageUrl.trim()
+          ? (normalizeUrl(draft.imageUrl) ?? undefined)
+          : undefined
+        : existing.imageUrl;
+    const nextIconUrl =
+      draft.iconUrl !== undefined
+        ? draft.iconUrl.trim()
+          ? (normalizeUrl(draft.iconUrl) ?? undefined)
+          : undefined
+        : existing.iconUrl;
     const prevFields = existing.fieldUpdatedAt;
 
     const urlChanged = normalizedUrl !== existing.url;
     const titleChanged = nextTitle !== existing.title;
     const descChanged = nextDesc !== existing.description;
+    const imageChanged = (nextImageUrl ?? '') !== (existing.imageUrl ?? '');
+    const iconChanged = (nextIconUrl ?? '') !== (existing.iconUrl ?? '');
+
+    const { imageUrl: _prevImg, iconUrl: _prevIcon, ...existingBase } = existing;
 
     const updated: Bookmark = {
-      ...existing,
+      ...existingBase,
       url: normalizedUrl,
       title: nextTitle,
       description: nextDesc,
+      ...(nextImageUrl ? { imageUrl: nextImageUrl } : {}),
+      ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
       tagIds: nextTagIds,
       removedTagIds: Array.from(nextRemovedSet),
       updatedAt: now,
@@ -289,6 +314,8 @@ export class LibraryStore {
           : prevFields?.descriptionPrevHash
             ? { descriptionPrevHash: prevFields.descriptionPrevHash }
             : {}),
+        imageUrl: imageChanged ? now : (prevFields?.imageUrl ?? existing.updatedAt),
+        iconUrl: iconChanged ? now : (prevFields?.iconUrl ?? existing.updatedAt),
       },
       ...(Object.keys(nextTagUpdatedAt).length > 0 ? { tagUpdatedAt: nextTagUpdatedAt } : {}),
     };
@@ -597,9 +624,12 @@ export class LibraryStore {
       return ev;
     });
 
-    // 2. Carry over empty description, add-only tags, and usage totals
+    // 2. Carry over empty description, media URLs, add-only tags, and usage totals
     const fallbackDesc =
       keepBm.description || dupBms.find((b) => b.description.trim())?.description.trim() || '';
+    const fallbackImageUrl =
+      keepBm.imageUrl || dupBms.find((b) => b.imageUrl)?.imageUrl || undefined;
+    const fallbackIconUrl = keepBm.iconUrl || dupBms.find((b) => b.iconUrl)?.iconUrl || undefined;
 
     const incomingTagIds: string[] = [];
     for (const dup of dupBms) {
@@ -669,9 +699,13 @@ export class LibraryStore {
     }
 
     const descChanged = fallbackDesc !== keepBm.description;
+    const imageChanged = (fallbackImageUrl ?? '') !== (keepBm.imageUrl ?? '');
+    const iconChanged = (fallbackIconUrl ?? '') !== (keepBm.iconUrl ?? '');
     const updatedKeep: Bookmark = {
       ...keepBm,
       description: fallbackDesc,
+      ...(fallbackImageUrl ? { imageUrl: fallbackImageUrl } : {}),
+      ...(fallbackIconUrl ? { iconUrl: fallbackIconUrl } : {}),
       tagIds: mergedTagIds,
       usage: combinedUsage,
       updatedAt: now,
@@ -684,6 +718,8 @@ export class LibraryStore {
           : keepBm.fieldUpdatedAt?.descriptionPrevHash
             ? { descriptionPrevHash: keepBm.fieldUpdatedAt.descriptionPrevHash }
             : {}),
+        imageUrl: imageChanged ? now : (keepBm.fieldUpdatedAt?.imageUrl ?? keepBm.updatedAt),
+        iconUrl: iconChanged ? now : (keepBm.fieldUpdatedAt?.iconUrl ?? keepBm.updatedAt),
       },
       ...(Object.keys(nextTagUpdatedAt).length > 0 ? { tagUpdatedAt: nextTagUpdatedAt } : {}),
     };
@@ -1101,11 +1137,15 @@ export class LibraryStore {
             continue;
           }
           const sameUrl = (normalizeUrl(existing.url) ?? existing.url) === normalizedItemUrl;
+          const nextImageUrl = existing.imageUrl || item.imageUrl;
+          const nextIconUrl = existing.iconUrl || item.iconUrl;
           const merged: Bookmark = {
             ...existing,
             url: sameUrl ? existing.url : item.url,
             title: sameUrl ? existing.title : item.title,
             description: existing.description || item.description,
+            ...(nextImageUrl ? { imageUrl: nextImageUrl } : {}),
+            ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}),
             tagIds: mergeBookmarkTagsAddOnly(existing, remappedTagIds),
             removedTagIds: existing.removedTagIds,
             deletedAt: existingById ? item.deletedAt : existing.deletedAt,

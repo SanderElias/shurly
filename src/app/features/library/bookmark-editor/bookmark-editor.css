@@ -28,6 +28,32 @@
   line-height: var(--font-lineheight-3);
 }
 
+.editor-image-preview {
+  margin-block-start: var(--size-1);
+  inline-size: min(14rem, 100%);
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.editor-image-preview img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.preview-fallback {
+  padding: var(--size-2);
+  font-size: var(--font-size-0);
+  color: var(--text-3);
+  text-align: center;
+}
+
 .collection-notice {
   margin: 0;
   padding: var(--size-2) var(--size-3);

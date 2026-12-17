@@ -2,6 +2,7 @@ import { Service, signal } from '@angular/core';
 import { normalizeUrl } from './models/bookmark.model';
 
 const TITLE_ENDPOINT_KEY = 'shurly.titleEndpointUrl';
+const SHOW_PREVIEW_IMAGES_KEY = 'shurly.showPreviewImages';
 
 export function isValidTitleEndpoint(raw: string): boolean {
   const trimmed = raw.trim();
@@ -18,8 +19,19 @@ export function isValidTitleEndpoint(raw: string): boolean {
 @Service()
 export class SettingsStore {
   private readonly _titleEndpointUrl = signal<string>(this.readStoredEndpoint());
+  private readonly _showPreviewImages = signal<boolean>(this.readShowPreviewImages());
 
   readonly titleEndpointUrl = this._titleEndpointUrl.asReadonly();
+  readonly showPreviewImages = this._showPreviewImages.asReadonly();
+
+  setShowPreviewImages(enabled: boolean): void {
+    this._showPreviewImages.set(enabled);
+    try {
+      globalThis.localStorage?.setItem(SHOW_PREVIEW_IMAGES_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors in restricted browsing contexts.
+    }
+  }
 
   setTitleEndpointUrl(raw: string): string {
     const trimmed = raw.trim();
@@ -53,6 +65,18 @@ export class SettingsStore {
       return globalThis.localStorage?.getItem(TITLE_ENDPOINT_KEY) ?? '';
     } catch {
       return '';
+    }
+  }
+
+  private readShowPreviewImages(): boolean {
+    try {
+      const stored = globalThis.localStorage?.getItem(SHOW_PREVIEW_IMAGES_KEY);
+      if (stored === 'false') {
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
     }
   }
 

@@ -83,6 +83,70 @@ function extractTitle(html) {
   return null;
 }
 
+function resolveSafeMediaUrl(raw, baseUrl) {
+  if (!raw) return null;
+  const cleaned = decodeEntities(raw).trim();
+  if (!cleaned) return null;
+  try {
+    const parsed = new URL(cleaned, baseUrl);
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      PRIVATE_HOST_RE.test(parsed.hostname)
+    ) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}
+
+function matchMetaContent(html, attrName, attrValue) {
+  const escaped = attrValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re1 = new RegExp(
+    `<meta[^>]+${attrName}=["']${escaped}["'][^>]+content=["']([^"']+)["']`,
+    'i',
+  );
+  const re2 = new RegExp(
+    `<meta[^>]+content=["']([^"']+)["'][^>]+${attrName}=["']${escaped}["']`,
+    'i',
+  );
+  return html.match(re1)?.[1] ?? html.match(re2)?.[1] ?? null;
+}
+
+function extractImage(html, baseUrl) {
+  const candidates = [
+    matchMetaContent(html, 'property', 'og:image:secure_url'),
+    matchMetaContent(html, 'property', 'og:image'),
+    matchMetaContent(html, 'name', 'twitter:image'),
+    matchMetaContent(html, 'name', 'twitter:image:src'),
+  ];
+  for (const raw of candidates) {
+    const resolved = resolveSafeMediaUrl(raw, baseUrl);
+    if (resolved) return resolved;
+  }
+  return null;
+}
+
+function extractIcon(html, baseUrl) {
+  const linkTags = html.match(/<link\b[^>]*>/gi) ?? [];
+  let fallbackApple = null;
+  for (const tag of linkTags) {
+    const rel = tag.match(/\brel=["']([^"']+)["']/i)?.[1]?.toLowerCase() ?? '';
+    const href = tag.match(/\bhref=["']([^"']+)["']/i)?.[1] ?? '';
+    if (!href) continue;
+    const tokens = rel.split(/\s+/);
+    if (tokens.includes('icon')) {
+      const resolved = resolveSafeMediaUrl(href, baseUrl);
+      if (resolved) return resolved;
+    } else if (!fallbackApple && tokens.includes('apple-touch-icon')) {
+      fallbackApple = resolveSafeMediaUrl(href, baseUrl);
+    }
+  }
+  if (fallbackApple) return fallbackApple;
+  return resolveSafeMediaUrl('/favicon.ico', baseUrl);
+}
+
 async function readHtmlPrefix(response) {
   if (!response.body || typeof response.body.getReader !== 'function') {
     return (await response.text()).slice(0, MAX_HTML_BYTES);
@@ -99,7 +163,7 @@ async function readHtmlPrefix(response) {
       if (done || !value) break;
       bytes += value.byteLength;
       html += decoder.decode(value, { stream: true });
-      if (/<\/head>/i.test(html) || /<\/title>/i.test(html)) break;
+      if (/<\/head>/i.test(html)) break;
     }
     html += decoder.decode();
   } finally {
@@ -144,7 +208,7 @@ async function handleTitleLookup(request, env, ctx) {
 
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   const cacheKey = new Request(
-    `${reqUrl.origin}/api/title?url=${encodeURIComponent(target.href)}`,
+    `${reqUrl.origin}/api/title?v=2&url=${encodeURIComponent(target.href)}`,
     { method: 'GET' },
   );
 
@@ -185,10 +249,13 @@ async function handleTitleLookup(request, env, ctx) {
     }
 
     const html = await readHtmlPrefix(upstream);
+    const finalUrl = upstream.url || target.href;
     const title = extractTitle(html);
+    const image = extractImage(html, finalUrl);
+    const icon = extractIcon(html, finalUrl);
 
     const response = Response.json(
-      { title },
+      { title, image, icon },
       {
         headers: {
           ...cors,
@@ -197,13 +264,13 @@ async function handleTitleLookup(request, env, ctx) {
       },
     );
 
-    if (cache && title) {
+    if (cache && (title || image || icon)) {
       ctx.waitUntil(cache.put(cacheKey, response.clone()));
     }
 
     return response;
   } catch {
-    return Response.json({ title: null }, { headers: cors });
+    return Response.json({ title: null, image: null, icon: null }, { headers: cors });
   } finally {
     clearTimeout(timer);
   }

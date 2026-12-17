@@ -7,8 +7,52 @@
   transition: border-color 140ms var(--ease-2);
 }
 
+.bookmark-card.has-preview {
+  grid-template-columns: 8.5rem 1fr auto;
+}
+
 .bookmark-card:hover {
   border-color: var(--border-strong);
+}
+
+.card-thumb {
+  display: block;
+  inline-size: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-2);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  overflow: hidden;
+  text-decoration: none;
+  color: var(--text-3);
+}
+
+.thumb-img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.thumb-placeholder {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 0.2rem;
+  inline-size: 100%;
+  block-size: 100%;
+  font-size: 0.72rem;
+  color: var(--text-3);
+}
+
+.thumb-placeholder svg {
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .card-main {
@@ -18,10 +62,53 @@
 }
 
 .card-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--size-2);
+}
+
+.card-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: var(--size-1) var(--size-2);
+  min-inline-size: 0;
+}
+
+.favicon-slot {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 1.35rem;
+  block-size: 1.35rem;
+  margin-block-start: 0.125rem;
+  border-radius: var(--radius-1);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+  overflow: hidden;
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+.bookmark-favicon {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+.favicon-placeholder {
+  inline-size: 0.875rem;
+  block-size: 0.875rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.is-offline {
+  color: var(--warning);
 }
 
 .bookmark-title {
@@ -58,12 +145,6 @@
   gap: var(--size-2);
 }
 
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--size-1);
-}
-
 .meta {
   display: inline-flex;
   align-items: center;
@@ -78,9 +159,15 @@
 }
 
 @media (max-width: 600px) {
-  .bookmark-card {
+  .bookmark-card,
+  .bookmark-card.has-preview {
     grid-template-columns: 1fr;
     padding: var(--size-3);
+  }
+
+  .card-thumb {
+    aspect-ratio: 16 / 9;
+    max-block-size: 10.5rem;
   }
 
   .tag-list {

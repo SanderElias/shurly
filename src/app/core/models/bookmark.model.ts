@@ -10,6 +10,8 @@ export interface BookmarkFieldTimestamps {
   readonly title?: number;
   readonly description?: number;
   readonly descriptionPrevHash?: string;
+  readonly imageUrl?: number;
+  readonly iconUrl?: number;
 }
 
 export interface Bookmark {
@@ -17,6 +19,8 @@ export interface Bookmark {
   readonly url: string;
   readonly title: string;
   readonly description: string;
+  readonly imageUrl?: string;
+  readonly iconUrl?: string;
   readonly tagIds: readonly string[];
   readonly removedTagIds: readonly string[];
   readonly createdAt: number;
@@ -32,6 +36,8 @@ export interface BookmarkDraft {
   readonly url: string;
   readonly title: string;
   readonly description: string;
+  readonly imageUrl?: string;
+  readonly iconUrl?: string;
   /** Human-typed tag labels (resolved to existing Tag IDs or auto-created as Tags). */
   readonly tags: readonly string[];
   /** Human-typed collection labels (resolved to existing Collections or auto-created with isCollection=true). */
