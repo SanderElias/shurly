@@ -69,4 +69,15 @@ describe('SettingsStore', () => {
       }),
     ).toThrow();
   });
+
+  it('defaults showPreviewImages to true and persists toggle changes', () => {
+    expect(store.showPreviewImages()).toBe(true);
+    store.setShowPreviewImages(false);
+    expect(store.showPreviewImages()).toBe(false);
+    expect(globalThis.localStorage?.getItem('shurly.showPreviewImages')).toBe('false');
+
+    store.setShowPreviewImages(true);
+    expect(store.showPreviewImages()).toBe(true);
+    expect(globalThis.localStorage?.getItem('shurly.showPreviewImages')).toBe('true');
+  });
 });

@@ -7,6 +7,7 @@ import {
 } from './sync/vault-protocol';
 
 const TITLE_ENDPOINT_KEY = 'shurly.titleEndpointUrl';
+const SHOW_PREVIEW_IMAGES_KEY = 'shurly.showPreviewImages';
 const LIVE_SYNC_CONFIG_KEY = 'shurly.liveSyncConfig';
 
 export const PERSONAL_SYNC_PROFILE_ID = 'personal';
@@ -49,11 +50,13 @@ export { isValidCustomRelayUrl, isValidVaultSecret };
 @Service()
 export class SettingsStore {
   private readonly _titleEndpointUrl = signal<string>(this.readStoredEndpoint());
+  private readonly _showPreviewImages = signal<boolean>(this.readShowPreviewImages());
   private readonly _liveSyncProfiles = signal<readonly LiveSyncProfile[]>(
     this.readStoredLiveSyncProfiles(),
   );
 
   readonly titleEndpointUrl = this._titleEndpointUrl.asReadonly();
+  readonly showPreviewImages = this._showPreviewImages.asReadonly();
   readonly liveSyncProfiles = this._liveSyncProfiles.asReadonly();
   readonly personalLiveSync = computed<LiveSyncProfile | null>(
     () =>
@@ -61,6 +64,15 @@ export class SettingsStore {
         (profile) => profile.kind === 'personal' && profile.id === PERSONAL_SYNC_PROFILE_ID,
       ) ?? null,
   );
+
+  setShowPreviewImages(enabled: boolean): void {
+    this._showPreviewImages.set(enabled);
+    try {
+      globalThis.localStorage?.setItem(SHOW_PREVIEW_IMAGES_KEY, enabled ? 'true' : 'false');
+    } catch {
+      // Ignore storage errors in restricted browsing contexts.
+    }
+  }
 
   setTitleEndpointUrl(raw: string): string {
     const trimmed = raw.trim();
@@ -156,6 +168,18 @@ export class SettingsStore {
       return globalThis.localStorage?.getItem(TITLE_ENDPOINT_KEY) ?? '';
     } catch {
       return '';
+    }
+  }
+
+  private readShowPreviewImages(): boolean {
+    try {
+      const stored = globalThis.localStorage?.getItem(SHOW_PREVIEW_IMAGES_KEY);
+      if (stored === 'false') {
+        return false;
+      }
+      return true;
+    } catch {
+      return true;
     }
   }
 

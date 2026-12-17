@@ -32,6 +32,8 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
     updatedAt: overrides.updatedAt ?? 1000,
     deletedAt: overrides.deletedAt ?? null,
     usage: overrides.usage ?? {},
+    ...(overrides.imageUrl ? { imageUrl: overrides.imageUrl } : {}),
+    ...(overrides.iconUrl ? { iconUrl: overrides.iconUrl } : {}),
     ...(overrides.fieldUpdatedAt ? { fieldUpdatedAt: overrides.fieldUpdatedAt } : {}),
     ...(overrides.tagUpdatedAt ? { tagUpdatedAt: overrides.tagUpdatedAt } : {}),
   };
@@ -599,5 +601,63 @@ describe('sync-engine', () => {
     // Single-device fast-forward edit replaced cleanly with NO `---` separator
     const ff = activeBms.find((b) => b.id === 'bm-fastforward')!;
     expect(ff.description).toBe('Cleanly updated on phone');
+  });
+
+  it('fills empty imageUrl/iconUrl only on shared collection sync and applies per-field LWW on personal sync', () => {
+    const col = makeTag({ id: 'col-fe', label: 'Frontend', isCollection: true });
+    const sharedResult = mergeSyncSnapshot(
+      {
+        bookmarks: [
+          makeBookmark({
+            id: 'bm-no-img',
+            url: 'https://angular.dev/',
+            tagIds: ['col-fe'],
+          }),
+          makeBookmark({
+            id: 'bm-has-img',
+            url: 'https://open-props.style/',
+            imageUrl: 'https://open-props.style/local.png',
+            tagIds: ['col-fe'],
+          }),
+        ],
+        tags: [col],
+      },
+      {
+        version: 2,
+        scope: { kind: 'collection', collectionId: 'col-fe' },
+        senderDeviceId: 'peer',
+        sentAt: 5000,
+        tags: [col],
+        bookmarks: [
+          makeBookmark({
+            id: 'peer-bm-1',
+            url: 'https://angular.dev/',
+            imageUrl: 'https://angular.dev/og.png',
+            iconUrl: 'https://angular.dev/favicon.ico',
+            tagIds: ['col-fe'],
+            updatedAt: 5000,
+          }),
+          makeBookmark({
+            id: 'peer-bm-2',
+            url: 'https://open-props.style/',
+            imageUrl: 'https://evil.example/override.png',
+            tagIds: ['col-fe'],
+            updatedAt: 5000,
+          }),
+        ],
+      },
+      { kind: 'collection', collectionId: 'col-fe' },
+    );
+
+    expect(sharedResult.bookmarks.find((b) => b.id === 'bm-no-img')?.imageUrl).toBe(
+      'https://angular.dev/og.png',
+    );
+    expect(sharedResult.bookmarks.find((b) => b.id === 'bm-no-img')?.iconUrl).toBe(
+      'https://angular.dev/favicon.ico',
+    );
+    // Existing local imageUrl must NEVER be overwritten in shared sync
+    expect(sharedResult.bookmarks.find((b) => b.id === 'bm-has-img')?.imageUrl).toBe(
+      'https://open-props.style/local.png',
+    );
   });
 });

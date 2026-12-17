@@ -143,12 +143,28 @@
     </section>
 
     <section class="card tool-card">
-      <h2>Title Lookup Endpoint (Optional)</h2>
+      <h2>Title &amp; Preview Lookup</h2>
       <p>
         Browsers block direct cross-origin HTML reads on most websites. Point ShURLy to your own
-        lightweight title endpoint (<code>GET ?url=...</code> returning
-        <code>&#123;"title": "..."&#125;</code>) to auto-fill titles for any URL.
+        lightweight lookup endpoint (<code>GET ?url=...</code> returning
+        <code>&#123;"title", "image", "icon"&#125;</code>) to auto-fill titles, preview images, and
+        favicons for any URL.
       </p>
+      <label class="preview-toggle">
+        <input
+          type="checkbox"
+          [checked]="settings.showPreviewImages()"
+          (change)="togglePreviewImages($event)"
+        />
+        <span>
+          <strong>Show link preview images &amp; favicons</strong>
+          <small>
+            Loads site thumbnails and favicons lazily with <code>no-referrer</code> and falls back
+            to SVG placeholders when offline or unavailable. Turn off to avoid external image
+            requests.
+          </small>
+        </span>
+      </label>
       <form class="endpoint-form" (submit)="saveTitleEndpoint($event)" novalidate>
         <div class="field-group">
           <label for="title-endpoint-input">Endpoint URL</label>
