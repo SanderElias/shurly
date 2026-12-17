@@ -48,4 +48,30 @@ describe('Tools', () => {
     expect(el.textContent).toContain('Installed');
     expect(el.textContent).toContain('ShURLy is being installed on this device.');
   });
+
+  it('generates and saves a Personal Sync Server secret on the Tools page', async () => {
+    globalThis.localStorage?.clear();
+    const el = fixture.nativeElement as HTMLElement;
+    const section = el.querySelector('#personal-sync') as HTMLElement;
+    expect(section).toBeTruthy();
+
+    const generateBtn = Array.from(section.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Generate',
+    );
+    expect(generateBtn).toBeTruthy();
+    generateBtn!.click();
+    fixture.detectChanges();
+
+    const saveBtn = Array.from(section.querySelectorAll('button')).find(
+      (btn) => btn.textContent?.trim() === 'Save',
+    );
+    expect(saveBtn).toBeTruthy();
+    saveBtn!.click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(section.textContent).toContain('node extras/sync-peer/server.mjs');
+    expect(section.textContent).toContain('Copy server command');
+    expect(section.querySelector('app-qr-code')).toBeTruthy();
+  });
 });

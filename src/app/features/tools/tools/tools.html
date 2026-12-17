@@ -210,6 +210,146 @@
       }
     </section>
 
+    <section class="card tool-card" id="personal-sync" aria-labelledby="personal-sync-heading">
+      <div class="tool-card-header">
+        <h2 id="personal-sync-heading">Personal Sync Server (Optional)</h2>
+        <span [class]="liveSyncStatusBadgeClass()">{{ liveSyncStatusLabel() }}</span>
+      </div>
+      <p>
+        Keep your personal library live-synced via your own always-on Node.js peer
+        (<code>extras/sync-peer/server.mjs</code>). Everything is encrypted end-to-end before
+        leaving your browser and disconnects when ShURLy is backgrounded to save battery.
+      </p>
+
+      @if (pendingPairing()) {
+        <div class="pairing-banner" role="region" aria-label="Incoming sync server pairing">
+          <p>
+            <strong>Pairing link detected.</strong> Connect this device to your Personal Sync
+            Server?
+          </p>
+          <div class="tool-actions">
+            <button type="button" class="btn-primary btn-sm" (click)="acceptPendingPairing()">
+              Pair &amp; enable
+            </button>
+            <button type="button" class="btn-ghost btn-sm" (click)="dismissPendingPairing()">
+              Dismiss
+            </button>
+          </div>
+        </div>
+      }
+
+      <div class="sync-profile">
+        <form class="endpoint-form" (submit)="saveLiveSyncConfig($event)" novalidate>
+          <label class="checkbox-row" for="live-sync-enabled">
+            <input id="live-sync-enabled" type="checkbox" [formField]="liveSyncForm.enabled" />
+            <span>Enable personal live sync while ShURLy is open</span>
+          </label>
+
+          <div class="field-group">
+            <label for="live-sync-secret">Personal sync secret (or pairing link)</label>
+            <div class="secret-input-row">
+              <input
+                id="live-sync-secret"
+                [type]="showLiveSyncSecret() ? 'text' : 'password'"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="Generate a secret or paste a pairing link"
+                [formField]="liveSyncForm.secret"
+              />
+              <button type="button" class="btn-ghost btn-sm" (click)="toggleShowLiveSyncSecret()">
+                {{ showLiveSyncSecret() ? 'Hide' : 'Show' }}
+              </button>
+              <button type="button" class="btn-ghost btn-sm" (click)="generateLiveSyncSecret()">
+                Generate
+              </button>
+            </div>
+            @if (liveSyncForm.secret().touched() && liveSyncForm.secret().errors().length > 0) {
+              <p class="field-error" role="alert">
+                {{ liveSyncForm.secret().errors()[0].message }}
+              </p>
+            }
+          </div>
+
+          <details class="sync-details">
+            <summary>Advanced: custom relay broker (optional)</summary>
+            <div class="field-group">
+              <label for="live-sync-relay">Custom MQTT-over-WSS relay URL</label>
+              <input
+                id="live-sync-relay"
+                type="text"
+                placeholder="Leave blank for ShURLy's default E2EE relay pool"
+                [formField]="liveSyncForm.customRelayUrl"
+              />
+              <p class="field-hint">
+                Optional <code>wss://</code> broker override if you run your own MQTT WebSocket
+                broker.
+              </p>
+              @if (
+                liveSyncForm.customRelayUrl().touched() &&
+                liveSyncForm.customRelayUrl().errors().length > 0
+              ) {
+                <p class="field-error" role="alert">
+                  {{ liveSyncForm.customRelayUrl().errors()[0].message }}
+                </p>
+              }
+            </div>
+          </details>
+
+          <div class="tool-actions">
+            <button type="submit" class="btn-primary btn-sm">Save</button>
+            @if (liveSync.isEnabled()) {
+              <button type="button" class="btn-ghost btn-sm" (click)="triggerLiveSyncNow()">
+                Sync now
+              </button>
+            }
+            @if (settings.personalLiveSync()) {
+              <button type="button" class="btn-ghost btn-sm" (click)="rotateLiveSyncSecret()">
+                Rotate secret
+              </button>
+              <button type="button" class="btn-danger btn-sm" (click)="clearLiveSyncConfig()">
+                Remove
+              </button>
+            }
+          </div>
+        </form>
+
+        @if (settings.personalLiveSync()) {
+          <div class="sync-setup-block">
+            <p class="field-hint">Run on your home PC, Pi, or NAS (Node.js 22+):</p>
+            <code class="code-box">{{ liveSyncMaskedCommand() }}</code>
+            <div class="tool-actions">
+              <button type="button" class="btn-ghost btn-sm" (click)="copyLiveSyncCommand()">
+                Copy server command
+              </button>
+              <button type="button" class="btn-ghost btn-sm" (click)="copyLiveSyncPairingLink()">
+                Copy pairing link
+              </button>
+            </div>
+          </div>
+
+          <details class="sync-details">
+            <summary>Pair another device (QR code)</summary>
+            <div class="sync-qr-wrap">
+              <app-qr-code
+                [value]="liveSyncPairingUrl()"
+                label="Personal sync server pairing QR code"
+              />
+              <p class="field-hint">
+                Scan on your phone or tablet to pair with the same encrypted sync server.
+              </p>
+            </div>
+          </details>
+        }
+      </div>
+
+      @if (liveSyncMessage()) {
+        <p class="status-ok" role="status" aria-live="polite">{{ liveSyncMessage() }}</p>
+      }
+      @if (liveSyncError() || (liveSync.status() === 'error' && liveSync.lastError())) {
+        <p class="field-error" role="alert">{{ liveSyncError() || liveSync.lastError() }}</p>
+      }
+    </section>
+
     <section class="card tool-card">
       <h2>Import Browser Bookmarks</h2>
       <p>

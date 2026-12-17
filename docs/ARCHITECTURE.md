@@ -55,23 +55,26 @@ shurly/
 │       │   └── sync/
 │       │       ├── sync-engine.ts        # Pure deterministic merge, dedup, state hash & review diff
 │       │       ├── sync-session.ts       # Many-to-many burst mesh, WebRTC -> E2EE relay fallback
+│       │       ├── personal-live-sync.ts # Optional foreground-only Personal Live Sync client (Web Locks + CAS)
+│       │       ├── vault-protocol.ts     # Domain-separated E2EE vault envelopes, gzip+AES-GCM blob codec & chunking
 │       │       ├── peer-transport.ts     # Native RTCPeerConnection + chunked RTCDataChannel framing
 │       │       ├── relay-signaling.ts    # AES-256-GCM room crypto, room ID derivation, envelope validation
 │       │       ├── relay-adapter.ts      # Multi-broker RelayPool + deduplication
 │       │       ├── mqtt-relay.ts         # Zero-dependency MQTT 3.1.1 over WSS + auto-reconnect
 │       │       ├── manual-signaling.ts   # Zero-relay shurly1: offline offer/answer fallback
 │       │       └── qr-code.ts            # Pure TypeScript QR Code SVG matrix generator
-│       ├── shared/                       # Reusable UI components (qr-code, theme-toggle)
+│       ├── shared/                       # Reusable UI components (qr-code, theme-toggle, live-sync-badge)
 │       └── features/
 │           ├── library/                  # Main bookmarks view, search-first mobile UX, editor modals
 │           ├── tags/                     # Tag management page
 │           ├── sync/                     # P2P Sync & Sharing room UI + 3-state review checklist
-│           ├── tools/                    # Install PWA, bookmarklet, protocol handler, import/backup, duplicate merger
+│           ├── tools/                    # Install PWA, bookmarklet, protocol handler, live sync & title config, import/backup, duplicate merger
 │           ├── share-target/             # Android Share Target & web+shurly:// landing page
 │           └── about/                    # Philosophy & prior art
 ├── worker/index.js                       # Cloudflare Worker for optional /api/title endpoint
 ├── extras/title-proxy/server.mjs         # Optional self-hosted Node.js title proxy
-├── e2e/                                  # 3-way P2P Playwright E2E tests (Chromium + Firefox) + in-memory MQTT broker
+├── extras/sync-peer/server.mjs           # Optional zero-dep Node.js Personal Sync Peer daemon (outbound E2EE vault)
+├── e2e/                                  # Multi-browser P2P & Live Sync Playwright E2E tests (Chromium + Firefox) + in-memory MQTT broker
 ├── wrangler.toml                         # Cloudflare Workers with Static Assets config
 └── ngsw-config.json                      # Angular Service Worker PWA caching config
 ```

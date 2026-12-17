@@ -1,4 +1,4 @@
-import { Service, computed, inject, signal } from '@angular/core';
+import { OnDestroy, Service, computed, inject, signal } from '@angular/core';
 import { findDuplicateBookmarkGroups, findDuplicateTagGroups } from './duplicate-finder';
 import { IndexedDb } from './indexed-db';
 import {
@@ -32,6 +32,7 @@ import { LegacyV1Bookmark, migrateV1Data } from './v1-migration';
 
 const DEVICE_ID_META_KEY = 'deviceId';
 const PERSONAL_DEVICES_META_KEY = 'personalDeviceIds';
+const LIBRARY_BROADCAST_CHANNEL = 'shurly-library-db';
 
 function createId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -41,8 +42,13 @@ function createId(): string {
 }
 
 @Service()
-export class LibraryStore {
+export class LibraryStore implements OnDestroy {
   private readonly db = inject(IndexedDb);
+  private readonly tabId = createId();
+  private readonly broadcastChannel: BroadcastChannel | null =
+    typeof globalThis.BroadcastChannel === 'function'
+      ? new BroadcastChannel(LIBRARY_BROADCAST_CHANNEL)
+      : null;
 
   private readonly _rawBookmarks = signal<Bookmark[]>([]);
   private readonly _rawTags = signal<Tag[]>([]);
@@ -50,11 +56,13 @@ export class LibraryStore {
   private readonly _deviceId = signal<string>('');
   private readonly _personalDeviceIds = signal<string[]>([]);
   private readonly _ready = signal<boolean>(false);
+  private readonly _localMutationVersion = signal<number>(0);
 
   readonly deviceId = this._deviceId.asReadonly();
   readonly personalDeviceIds = this._personalDeviceIds.asReadonly();
   readonly usageEvents = this._usageEvents.asReadonly();
   readonly ready = this._ready.asReadonly();
+  readonly localMutationVersion = this._localMutationVersion.asReadonly();
 
   readonly personalDeviceIdSet = computed<ReadonlySet<string>>(() => {
     const ids = new Set(this._personalDeviceIds());
@@ -139,6 +147,75 @@ export class LibraryStore {
 
   constructor() {
     this.whenReady = this.hydrate();
+    if (this.broadcastChannel) {
+      this.broadcastChannel.onmessage = (event: MessageEvent) => {
+        const data = event.data as {
+          type?: string;
+          tabId?: string;
+          localMutation?: boolean;
+        } | null;
+        if (!data || data.tabId === this.tabId) {
+          return;
+        }
+        if (data.type === 'db-updated') {
+          void this.reloadFromDb(Boolean(data.localMutation));
+        }
+      };
+    }
+  }
+
+  ngOnDestroy(): void {
+    this.broadcastChannel?.close();
+  }
+
+  async reloadFromDb(notifyLocalMutation = false): Promise<void> {
+    await this.whenReady;
+    const [bookmarks, tags, usageEvents, savedPersonalIds] = await Promise.all([
+      this.db.getAllBookmarks(),
+      this.db.getAllTags(),
+      this.db.getAllUsageEvents(),
+      this.db.getMeta<string[]>(PERSONAL_DEVICES_META_KEY),
+    ]);
+
+    const currentDeviceId = this._deviceId();
+    const personalIds = Array.from(
+      new Set([
+        ...(currentDeviceId ? [currentDeviceId] : []),
+        ...(Array.isArray(savedPersonalIds) ? savedPersonalIds : []),
+      ]),
+    );
+
+    this._usageEvents.set(usageEvents);
+    this._personalDeviceIds.set(personalIds);
+    this._rawBookmarks.set(
+      bookmarks.map((b) => ({
+        ...b,
+        tagIds: Array.isArray(b.tagIds) ? b.tagIds : [],
+        removedTagIds: Array.isArray(b.removedTagIds) ? b.removedTagIds : [],
+      })),
+    );
+    this._rawTags.set(tags);
+
+    if (notifyLocalMutation) {
+      this._localMutationVersion.update((v) => v + 1);
+    }
+  }
+
+  private markLocalMutation(): void {
+    this._localMutationVersion.update((v) => v + 1);
+    this.broadcastDbUpdated(true);
+  }
+
+  private broadcastDbUpdated(localMutation: boolean): void {
+    try {
+      this.broadcastChannel?.postMessage({
+        type: 'db-updated',
+        tabId: this.tabId,
+        localMutation,
+      });
+    } catch {
+      // Ignore closed channel errors during teardown.
+    }
   }
 
   getBookmarkById(id: string): Bookmark | undefined {
@@ -224,6 +301,7 @@ export class LibraryStore {
 
     this._rawBookmarks.update((list) => [bookmark, ...list]);
     await this.db.putBookmark(bookmark);
+    this.markLocalMutation();
     return bookmark;
   }
 
@@ -327,6 +405,7 @@ export class LibraryStore {
 
     this._rawBookmarks.update((list) => list.map((b) => (b.id === id ? updated : b)));
     await this.db.putBookmark(updated);
+    this.markLocalMutation();
     return updated;
   }
 
@@ -346,6 +425,7 @@ export class LibraryStore {
 
     this._rawBookmarks.update((list) => list.map((b) => (b.id === id ? tombstoned : b)));
     await this.db.putBookmark(tombstoned);
+    this.markLocalMutation();
   }
 
   async recordUsage(id: string): Promise<void> {
@@ -379,6 +459,7 @@ export class LibraryStore {
 
     this._rawBookmarks.update((list) => list.map((b) => (b.id === id ? updated : b)));
     await this.db.putBookmark(updated);
+    this.markLocalMutation();
   }
 
   async addTag(draft: TagDraft): Promise<Tag> {
@@ -402,6 +483,7 @@ export class LibraryStore {
 
     this._rawTags.update((list) => [...list, tag]);
     await this.db.putTag(tag);
+    this.markLocalMutation();
     return tag;
   }
 
@@ -439,6 +521,7 @@ export class LibraryStore {
 
     this._rawTags.update((list) => list.map((t) => (t.id === id ? updated : t)));
     await this.db.putTag(updated);
+    this.markLocalMutation();
     return updated;
   }
 
@@ -458,6 +541,7 @@ export class LibraryStore {
 
     this._rawTags.update((list) => list.map((t) => (t.id === id ? tombstoned : t)));
     await this.db.putTag(tombstoned);
+    this.markLocalMutation();
   }
 
   /**
@@ -574,6 +658,7 @@ export class LibraryStore {
       await this.db.putBookmarks(bookmarksToPersist);
     }
 
+    this.markLocalMutation();
     return {
       bookmarksUpdated: bookmarksToPersist.length,
       tagsRemoved: dupTags.length,
@@ -749,6 +834,7 @@ export class LibraryStore {
     this._rawBookmarks.set(nextBookmarks);
     await this.db.putBookmarks(bookmarksToPersist);
 
+    this.markLocalMutation();
     return {
       bookmarksRemoved: dupBms.length,
       eventsReassigned: eventsToPersist.length,
@@ -834,6 +920,10 @@ export class LibraryStore {
       await this.db.putBookmarks(toInsert);
     }
 
+    if (createdTags.length > 0 || toInsert.length > 0) {
+      this.markLocalMutation();
+    }
+
     return { added: toInsert.length, skipped };
   }
 
@@ -916,6 +1006,15 @@ export class LibraryStore {
       await this.db.setMeta(PERSONAL_DEVICES_META_KEY, result.personalDeviceIds);
     }
 
+    if (
+      result.changedTags.length > 0 ||
+      result.changedBookmarks.length > 0 ||
+      result.changedUsageEvents.length > 0 ||
+      result.personalDeviceIdsChanged
+    ) {
+      this.markLocalMutation();
+    }
+
     return {
       bookmarksMerged: result.changedBookmarks.length,
       tagsMerged: result.changedTags.length,
@@ -936,7 +1035,11 @@ export class LibraryStore {
     );
   }
 
-  async applySyncSnapshot(incoming: SyncSnapshot, scope: SyncScope): Promise<SyncMergeSummary> {
+  async applySyncSnapshot(
+    incoming: SyncSnapshot,
+    scope: SyncScope,
+    options?: { readonly notifyLocalMutation?: boolean },
+  ): Promise<SyncMergeSummary> {
     await this.whenReady;
     const result = mergeSyncSnapshot(
       {
@@ -967,6 +1070,20 @@ export class LibraryStore {
     if (result.personalDeviceIdsChanged) {
       this._personalDeviceIds.set(result.personalDeviceIds);
       await this.db.setMeta(PERSONAL_DEVICES_META_KEY, result.personalDeviceIds);
+    }
+
+    const didChange =
+      result.changedTags.length > 0 ||
+      result.changedBookmarks.length > 0 ||
+      result.changedUsageEvents.length > 0 ||
+      result.personalDeviceIdsChanged;
+
+    if (didChange) {
+      if (options?.notifyLocalMutation !== false) {
+        this.markLocalMutation();
+      } else {
+        this.broadcastDbUpdated(false);
+      }
     }
 
     return result.summary;
@@ -1167,6 +1284,10 @@ export class LibraryStore {
         this._rawBookmarks.set(Array.from(bmMap.values()));
         await this.db.putBookmarks(toPersist);
       }
+    }
+
+    if (tagsAdded > 0 || bookmarksAdded > 0 || bookmarksUpdated > 0 || bookmarksDeleted > 0) {
+      this.markLocalMutation();
     }
 
     return {

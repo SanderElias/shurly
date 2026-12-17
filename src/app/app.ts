@@ -2,11 +2,19 @@ import { NgOptimizedImage } from '@angular/common';
 import { Component, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { ThemeStore } from './core/theme-store';
+import { LiveSyncBadge } from './shared/live-sync-badge/live-sync-badge';
 import { ThemeToggle } from './shared/theme-toggle/theme-toggle';
 
 @Component({
   selector: 'app-root',
-  imports: [NgOptimizedImage, RouterOutlet, RouterLink, RouterLinkActive, ThemeToggle],
+  imports: [
+    NgOptimizedImage,
+    RouterOutlet,
+    RouterLink,
+    RouterLinkActive,
+    LiveSyncBadge,
+    ThemeToggle,
+  ],
   templateUrl: './app.html',
   styleUrl: './app.css',
 })
