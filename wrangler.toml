@@ -1,6 +1,7 @@
 name = "shurly"
 main = "./worker/index.js"
 compatibility_date = "2026-12-01"
+preview_urls = true
 
 [assets]
 directory = "./dist/shurly/browser"
@@ -10,4 +11,5 @@ run_worker_first = ["/api/*"]
 
 [observability.logs]
 enabled = false
-invocation_logs = true
+
+[previews]
