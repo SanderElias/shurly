@@ -2,22 +2,20 @@ import { DOCUMENT } from '@angular/common';
 import { TestBed } from '@angular/core/testing';
 import { LibraryStore } from '../library-store';
 import { SettingsStore } from '../settings-store';
-import { RelayEndpoint } from './relay-adapter';
 import {
   LIVE_SYNC_DEBOUNCE_MS,
   PersonalLiveSyncService,
   VAULT_RELAY_POOL_FACTORY,
   VaultRelayPoolHandle,
 } from './personal-live-sync';
+import { RelayEndpoint } from './relay-adapter';
 import {
-  VaultChunkAssembler,
-  VaultEnvelope,
   decryptVaultEnvelope,
   encodeVaultBlob,
   encryptVaultEnvelope,
   generateVaultSecret,
-  splitVaultChunks,
-} from './vault-protocol';
+} from './vault-crypto';
+import { VaultChunkAssembler, VaultEnvelope, splitVaultChunks } from './vault-protocol';
 
 interface MockPoolRecord {
   readonly roomId: string;
@@ -208,7 +206,7 @@ describe('PersonalLiveSyncService', () => {
   });
 
   afterEach(() => {
-    service.ngOnDestroy();
+    TestBed.resetTestingModule();
   });
 
   it('stays completely dormant with zero relay connections when unconfigured', async () => {

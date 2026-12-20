@@ -1,7 +1,7 @@
 import { DOCUMENT } from '@angular/common';
 import {
+  DestroyRef,
   InjectionToken,
-  OnDestroy,
   Service,
   computed,
   effect,
@@ -13,17 +13,20 @@ import { LiveSyncProfile, SettingsStore } from '../settings-store';
 import { MqttRelayAdapter } from './mqtt-relay';
 import { DEFAULT_RELAY_ENDPOINTS, RelayEndpoint, RelayPool } from './relay-adapter';
 import { SyncSession } from './sync-session';
+import { bindBrowserLifecycle, createTabLeader } from './tab-leader';
 import {
-  VAULT_CHUNK_CHARS,
-  VAULT_CHUNK_DELAY_MS,
-  VaultChunkAssembler,
-  VaultEnvelope,
   decodeVaultBlob,
   decryptVaultEnvelope,
   deriveVaultRoomId,
   encodeVaultBlob,
   encryptVaultEnvelope,
   randomVaultNonce,
+} from './vault-crypto';
+import {
+  VAULT_CHUNK_CHARS,
+  VAULT_CHUNK_DELAY_MS,
+  VaultChunkAssembler,
+  VaultEnvelope,
   splitVaultChunks,
 } from './vault-protocol';
 
@@ -64,22 +67,20 @@ export const LIVE_SYNC_DEBOUNCE_MS = new InjectionToken<number>('LIVE_SYNC_DEBOU
   factory: () => 1_800,
 });
 
+interface MirroredSyncStatus {
+  readonly status: PersonalLiveSyncStatus;
+  readonly serverOnline: boolean;
+  readonly serverRev: number;
+  readonly lastSyncedAt: number | null;
+  readonly lastError: string;
+}
+
 const STATUS_CHANNEL_NAME = 'shurly-live-sync-status';
 const LEADER_LOCK_NAME = 'shurly-personal-live-sync-leader';
 const PERSONAL_SCOPE = { kind: 'personal' } as const;
 const OP_TIMEOUT_MS = 15_000;
 const MAX_CONFLICT_RETRIES = 3;
 const SEEN_MSG_LIMIT = 300;
-
-interface LeaderStatusBroadcast {
-  readonly type: 'status' | 'sync-now';
-  readonly tabId: string;
-  readonly status?: PersonalLiveSyncStatus;
-  readonly serverOnline?: boolean;
-  readonly serverRev?: number;
-  readonly lastSyncedAt?: number | null;
-  readonly lastError?: string;
-}
 
 /**
  * Battery-friendly, foreground-only Personal Live Sync client.
@@ -89,34 +90,26 @@ interface LeaderStatusBroadcast {
  * so multiple open tabs share a single relay connection.
  */
 @Service()
-export class PersonalLiveSyncService implements OnDestroy {
+export class PersonalLiveSyncService {
   private readonly settings = inject(SettingsStore);
   private readonly store = inject(LibraryStore);
   private readonly manualSync = inject(SyncSession);
   private readonly doc = inject(DOCUMENT);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly poolFactory = inject(VAULT_RELAY_POOL_FACTORY);
   private readonly debounceMs = inject(LIVE_SYNC_DEBOUNCE_MS);
-
-  private readonly tabId = randomVaultNonce();
-  private readonly statusChannel: BroadcastChannel | null =
-    typeof globalThis.BroadcastChannel === 'function'
-      ? new BroadcastChannel(STATUS_CHANNEL_NAME)
-      : null;
 
   private readonly _status = signal<PersonalLiveSyncStatus>('disabled');
   private readonly _serverOnline = signal<boolean>(false);
   private readonly _serverRev = signal<number>(0);
   private readonly _lastSyncedAt = signal<number | null>(null);
   private readonly _lastError = signal<string>('');
-  private readonly _isLeaderTab = signal<boolean>(false);
 
   readonly status = this._status.asReadonly();
   readonly serverOnline = this._serverOnline.asReadonly();
   readonly serverRev = this._serverRev.asReadonly();
   readonly lastSyncedAt = this._lastSyncedAt.asReadonly();
   readonly lastError = this._lastError.asReadonly();
-  readonly isLeaderTab = this._isLeaderTab.asReadonly();
-
   readonly isEnabled = computed(() => Boolean(this.settings.personalLiveSync()?.enabled));
 
   private activeProfileKey = '';
@@ -138,103 +131,87 @@ export class PersonalLiveSyncService implements OnDestroy {
   private conflictRetries = 0;
   private pendingReconcile = false;
   private lastObservedMutationVersion = 0;
-
-  private releaseLeaderLock: (() => void) | null = null;
-  private leaderRequestToken = 0;
   private destroyed = false;
 
-  private readonly onVisibilityChange = () => {
-    void this.evaluateLifecycle();
-  };
+  private readonly leader = createTabLeader<MirroredSyncStatus>({
+    lockName: LEADER_LOCK_NAME,
+    channelName: STATUS_CHANNEL_NAME,
+    destroyRef: this.destroyRef,
+    shouldLead: () => this.isEnabled() && this.isVisible() && this.isOnline(),
+    onBecomeLeader: () => {
+      const latest = this.settings.personalLiveSync();
+      if (latest?.enabled) {
+        void this.connectRelay(latest);
+      }
+    },
+    onStatusFromLeader: (mirrored) => {
+      if (!this.isEnabled()) return;
+      this._status.set(mirrored.status);
+      this._serverOnline.set(mirrored.serverOnline);
+      this._serverRev.set(mirrored.serverRev);
+      this._lastSyncedAt.set(mirrored.lastSyncedAt);
+      this._lastError.set(mirrored.lastError);
+    },
+    onSyncNowRequested: () => {
+      void this.syncNow();
+    },
+  });
 
-  private readonly onOnline = () => {
-    void this.evaluateLifecycle();
-  };
+  readonly isLeaderTab = this.leader.isLeader;
 
-  private readonly onOffline = () => {
-    this.disconnectRelay('offline');
-  };
+  private readonly browserLifecycle = bindBrowserLifecycle(this.doc, this.destroyRef, {
+    onVisibilityChange: () => void this.evaluateLifecycle(),
+    onOnline: () => void this.evaluateLifecycle(),
+    onOffline: () => this.disconnectRelay('offline'),
+    onPageHide: () => {
+      this.disconnectRelay('idle');
+      this.leader.release();
+    },
+  });
 
-  private readonly onPageHide = () => {
-    this.disconnectRelay('idle');
-    this.releaseLeadership();
-  };
-
-  constructor() {
-    this.doc.addEventListener?.('visibilitychange', this.onVisibilityChange);
-    globalThis.window?.addEventListener?.('online', this.onOnline);
-    globalThis.window?.addEventListener?.('offline', this.onOffline);
-    globalThis.window?.addEventListener?.('pagehide', this.onPageHide);
-
-    if (this.statusChannel) {
-      this.statusChannel.onmessage = (event: MessageEvent) => {
-        const msg = event.data as LeaderStatusBroadcast | null;
-        if (!msg || msg.tabId === this.tabId) {
-          return;
-        }
-        if (msg.type === 'status' && !this._isLeaderTab() && this.isEnabled()) {
-          if (msg.status) this._status.set(msg.status);
-          if (typeof msg.serverOnline === 'boolean') this._serverOnline.set(msg.serverOnline);
-          if (typeof msg.serverRev === 'number') this._serverRev.set(msg.serverRev);
-          if (msg.lastSyncedAt !== undefined) this._lastSyncedAt.set(msg.lastSyncedAt);
-          if (typeof msg.lastError === 'string') this._lastError.set(msg.lastError);
-        } else if (msg.type === 'sync-now' && this._isLeaderTab()) {
-          void this.syncNow();
-        }
-      };
+  private readonly profileSyncEffect = effect(() => {
+    const profile = this.settings.personalLiveSync();
+    const nextKey = profile?.enabled ? `${profile.secret}|${profile.customRelayUrl}` : '';
+    if (nextKey === this.activeProfileKey) {
+      return;
     }
+    this.activeProfileKey = nextKey;
+    this.resetSyncState();
+    if (!nextKey) {
+      this.disconnectRelay('disabled');
+      this.leader.release();
+      return;
+    }
+    void this.evaluateLifecycle();
+  });
 
-    // React to config changes (enable / disable / secret rotation / custom relay change)
-    effect(() => {
-      const profile = this.settings.personalLiveSync();
-      const nextKey =
-        profile && profile.enabled ? `${profile.secret}|${profile.customRelayUrl}` : '';
-      if (nextKey !== this.activeProfileKey) {
-        this.activeProfileKey = nextKey;
-        this.resetSyncState();
-        if (!nextKey) {
-          this.disconnectRelay('disabled');
-          this.releaseLeadership();
-          return;
-        }
-        void this.evaluateLifecycle();
-      }
-    });
-
-    // React to local LibraryStore mutations with a battery-friendly debounce
-    effect(() => {
-      const version = this.store.localMutationVersion();
-      if (version === this.lastObservedMutationVersion) {
-        return;
-      }
-      this.lastObservedMutationVersion = version;
-      if (!this.isEnabled() || !this._isLeaderTab()) {
-        return;
-      }
+  private readonly localMutationEffect = effect(() => {
+    const version = this.store.localMutationVersion();
+    if (version === this.lastObservedMutationVersion) {
+      return;
+    }
+    this.lastObservedMutationVersion = version;
+    if (this.isEnabled() && this.leader.isLeader()) {
       this.scheduleDebouncedSync();
-    });
+    }
+  });
 
-    // Resume deferred reconciliation once any manual P2P SyncSession burst finishes
-    effect(() => {
-      const manualBursts = this.manualSync.activeBurstCount();
-      if (manualBursts === 0 && this.pendingReconcile && this._isLeaderTab()) {
-        this.pendingReconcile = false;
-        void this.reconcileWithServer();
-      }
-    });
-  }
+  private readonly manualBurstResumeEffect = effect(() => {
+    if (
+      this.manualSync.activeBurstCount() === 0 &&
+      this.pendingReconcile &&
+      this.leader.isLeader()
+    ) {
+      this.pendingReconcile = false;
+      void this.reconcileWithServer();
+    }
+  });
 
-  ngOnDestroy(): void {
+  private readonly teardown = this.destroyRef.onDestroy(() => {
     this.destroyed = true;
-    this.doc.removeEventListener?.('visibilitychange', this.onVisibilityChange);
-    globalThis.window?.removeEventListener?.('online', this.onOnline);
-    globalThis.window?.removeEventListener?.('offline', this.onOffline);
-    globalThis.window?.removeEventListener?.('pagehide', this.onPageHide);
     this.clearTimers();
     this.disconnectRelay('disabled');
-    this.releaseLeadership();
-    this.statusChannel?.close();
-  }
+  });
 
   async syncNow(): Promise<void> {
     const profile = this.settings.personalLiveSync();
@@ -245,24 +222,15 @@ export class PersonalLiveSyncService implements OnDestroy {
       this.updateStatus('offline');
       return;
     }
-    if (!this._isLeaderTab()) {
-      try {
-        this.statusChannel?.postMessage({
-          type: 'sync-now',
-          tabId: this.tabId,
-        } satisfies LeaderStatusBroadcast);
-      } catch {
-        // Fallback: evaluate leadership locally if broadcast fails.
-      }
+    if (!this.leader.isLeader()) {
+      this.leader.requestSyncFromLeader();
       await this.evaluateLifecycle();
       return;
     }
-
     if (!this.pool) {
       await this.connectRelay(profile);
       return;
     }
-
     if (this._serverOnline() && this.serverSessionId) {
       await this.reconcileWithServer();
     } else {
@@ -284,92 +252,27 @@ export class PersonalLiveSyncService implements OnDestroy {
     const profile = this.settings.personalLiveSync();
     if (!profile?.enabled) {
       this.disconnectRelay('disabled');
-      this.releaseLeadership();
+      this.leader.release();
       return;
     }
-
     if (!this.isVisible()) {
       this.disconnectRelay('idle');
-      this.releaseLeadership();
+      this.leader.release();
       return;
     }
-
     if (!this.isOnline()) {
       this.disconnectRelay('offline');
-      this.releaseLeadership();
+      this.leader.release();
       return;
     }
-
-    if (!this._isLeaderTab()) {
-      this.requestLeadership(profile);
+    if (!this.leader.isLeader()) {
+      this.leader.acquire();
       return;
     }
-
     if (!this.pool || this.activeSecret !== profile.secret) {
       await this.connectRelay(profile);
     } else {
       await this.sendHello();
-    }
-  }
-
-  private requestLeadership(profile: LiveSyncProfile): void {
-    const locks = (
-      globalThis.navigator as Navigator & {
-        locks?: {
-          request: (name: string, callback: () => Promise<void>) => Promise<void>;
-        };
-      }
-    )?.locks;
-
-    if (!locks || typeof locks.request !== 'function') {
-      this._isLeaderTab.set(true);
-      void this.connectRelay(profile);
-      return;
-    }
-
-    const token = ++this.leaderRequestToken;
-    void locks
-      .request(LEADER_LOCK_NAME, async () => {
-        if (
-          this.destroyed ||
-          token !== this.leaderRequestToken ||
-          !this.isEnabled() ||
-          !this.isVisible() ||
-          !this.isOnline()
-        ) {
-          return;
-        }
-        this._isLeaderTab.set(true);
-        const latest = this.settings.personalLiveSync();
-        if (latest?.enabled) {
-          void this.connectRelay(latest);
-        }
-        await new Promise<void>((resolve) => {
-          this.releaseLeaderLock = () => {
-            this.releaseLeaderLock = null;
-            this._isLeaderTab.set(false);
-            resolve();
-          };
-        });
-      })
-      .catch(() => {
-        // Fallback if Web Locks throws in restricted browser contexts.
-        if (!this.destroyed && token === this.leaderRequestToken && this.isEnabled()) {
-          this._isLeaderTab.set(true);
-          const latest = this.settings.personalLiveSync();
-          if (latest?.enabled) {
-            void this.connectRelay(latest);
-          }
-        }
-      });
-  }
-
-  private releaseLeadership(): void {
-    this.leaderRequestToken++;
-    if (this.releaseLeaderLock) {
-      this.releaseLeaderLock();
-    } else {
-      this._isLeaderTab.set(false);
     }
   }
 
@@ -413,9 +316,7 @@ export class PersonalLiveSyncService implements OnDestroy {
     try {
       await pool.ready;
     } catch (err) {
-      if (this.pool !== pool) {
-        return;
-      }
+      if (this.pool !== pool) return;
       this.disconnectRelay(this.isOnline() ? 'error' : 'offline');
       if (this.isOnline()) {
         this._lastError.set(
@@ -481,9 +382,7 @@ export class PersonalLiveSyncService implements OnDestroy {
       }
       if (!this.pool) {
         const profile = this.settings.personalLiveSync();
-        if (profile?.enabled) {
-          void this.connectRelay(profile);
-        }
+        if (profile?.enabled) void this.connectRelay(profile);
         return;
       }
       if (this._serverOnline() && this.serverSessionId) {
@@ -501,14 +400,11 @@ export class PersonalLiveSyncService implements OnDestroy {
     const stamped: VaultEnvelope = envelope.msgId
       ? envelope
       : { ...envelope, msgId: randomVaultNonce() };
-    const cipher = await encryptVaultEnvelope(stamped, this.activeSecret);
-    this.pool.publish(cipher);
+    this.pool.publish(await encryptVaultEnvelope(stamped, this.activeSecret));
   }
 
   private async sendHello(): Promise<void> {
-    if (!this.pool) {
-      return;
-    }
+    if (!this.pool) return;
     await this.store.whenReady;
     const localHash = await this.store.computeStateHash(PERSONAL_SCOPE);
     await this.publishEnvelope({
@@ -532,17 +428,11 @@ export class PersonalLiveSyncService implements OnDestroy {
     } catch {
       return;
     }
-
-    if (this.destroyed || this.sessionId !== expectedSessionId) {
-      return;
-    }
-    if (env.fromId === this.sessionId) {
+    if (this.destroyed || this.sessionId !== expectedSessionId || env.fromId === this.sessionId) {
       return;
     }
     if (env.msgId) {
-      if (this.seenMsgIds.has(env.msgId)) {
-        return;
-      }
+      if (this.seenMsgIds.has(env.msgId)) return;
       this.seenMsgIds.add(env.msgId);
       if (this.seenMsgIds.size > SEEN_MSG_LIMIT) {
         const oldest = this.seenMsgIds.values().next().value;
@@ -562,16 +452,13 @@ export class PersonalLiveSyncService implements OnDestroy {
         break;
 
       case 'vault-chunk':
-        if (env.toId !== this.sessionId || env.kind !== 'pull') {
-          return;
+        if (env.toId === this.sessionId && env.kind === 'pull') {
+          await this.handleIncomingPullChunk(env, secret);
         }
-        await this.handleIncomingPullChunk(env, secret);
         break;
 
       case 'vault-push-ack':
-        if (env.toId !== this.sessionId || env.requestId !== this.activeRequestId) {
-          return;
-        }
+        if (env.toId !== this.sessionId || env.requestId !== this.activeRequestId) return;
         this.finishOp();
         this.conflictRetries = 0;
         this.serverStateHash = env.stateHash;
@@ -581,14 +468,11 @@ export class PersonalLiveSyncService implements OnDestroy {
         this._lastSyncedAt.set(Date.now());
         this._lastError.set('');
         this.updateStatus('synced');
-        // Check if another edit landed while this push was in flight.
         void this.reconcileWithServer();
         break;
 
       case 'vault-push-conflict':
-        if (env.toId !== this.sessionId || env.requestId !== this.activeRequestId) {
-          return;
-        }
+        if (env.toId !== this.sessionId || env.requestId !== this.activeRequestId) return;
         this.finishOp();
         this.serverStateHash = env.stateHash;
         this.serverHasBlob = env.rev > 0;
@@ -600,13 +484,10 @@ export class PersonalLiveSyncService implements OnDestroy {
           );
           this.updateStatus('error');
         }
-        // Server streams the newer blob immediately behind vault-push-conflict.
         break;
 
       case 'vault-error':
-        if (env.toId !== this.sessionId) {
-          return;
-        }
+        if (env.toId !== this.sessionId) return;
         this.finishOp();
         this._lastError.set(env.message);
         this.updateStatus('error');
@@ -626,12 +507,10 @@ export class PersonalLiveSyncService implements OnDestroy {
     await this.store.whenReady;
     const localHash = await this.store.computeStateHash(PERSONAL_SCOPE);
 
-    // Brand-new empty vault on the home server: seed it with our current personal library.
     if (!this.serverHasBlob || this._serverRev() === 0) {
       await this.pushSnapshot(0, localHash);
       return;
     }
-
     if (localHash === this.serverStateHash) {
       this.lastPulledRev = this._serverRev();
       this.conflictRetries = 0;
@@ -640,21 +519,15 @@ export class PersonalLiveSyncService implements OnDestroy {
       this.updateStatus('synced');
       return;
     }
-
-    // If we already merged the current server revision, our hash differs because of new local edits -> push!
     if (this.lastPulledRev === this._serverRev()) {
       await this.pushSnapshot(this._serverRev(), localHash);
       return;
     }
-
-    // Otherwise pull the server's newer revision first, merge locally, then push if merged state differs.
     await this.requestPull();
   }
 
   private async requestPull(): Promise<void> {
-    if (!this.pool || !this.serverSessionId) {
-      return;
-    }
+    if (!this.pool || !this.serverSessionId) return;
     const requestId = randomVaultNonce();
     this.startOp('pull', requestId);
     this.updateStatus('syncing');
@@ -681,14 +554,11 @@ export class PersonalLiveSyncService implements OnDestroy {
       this.updateStatus('error');
       return;
     }
-    if (!completed) {
-      return;
-    }
+    if (!completed) return;
 
     if (this.busyOp === 'pull') {
       this.finishOp();
     }
-
     if (this.manualSync.activeBurstCount() > 0) {
       this.pendingReconcile = true;
       return;
@@ -696,7 +566,6 @@ export class PersonalLiveSyncService implements OnDestroy {
 
     try {
       const snapshot = await decodeVaultBlob(completed.data, secret);
-      // Do NOT bump localMutationVersion on incoming vault merge to prevent echo loops.
       await this.store.applySyncSnapshot(snapshot, PERSONAL_SCOPE, { notifyLocalMutation: false });
 
       const pulledRev = completed.meta.rev ?? this._serverRev();
@@ -722,9 +591,7 @@ export class PersonalLiveSyncService implements OnDestroy {
   }
 
   private async pushSnapshot(baseRev: number, stateHash: string): Promise<void> {
-    if (!this.pool || !this.serverSessionId || !this.activeSecret) {
-      return;
-    }
+    if (!this.pool || !this.serverSessionId || !this.activeSecret) return;
 
     const requestId = randomVaultNonce();
     this.startOp('push', requestId);
@@ -735,12 +602,7 @@ export class PersonalLiveSyncService implements OnDestroy {
       const blob = await encodeVaultBlob(snapshot, this.activeSecret);
       const chunks = splitVaultChunks(blob, VAULT_CHUNK_CHARS);
       const transferId = randomVaultNonce();
-      const meta = {
-        requestId,
-        baseRev,
-        stateHash,
-        updatedAt: Date.now(),
-      };
+      const meta = { requestId, baseRev, stateHash, updatedAt: Date.now() };
 
       for (let index = 0; index < chunks.length; index++) {
         if (this.destroyed || !this.pool || this.activeRequestId !== requestId) {
@@ -774,9 +636,7 @@ export class PersonalLiveSyncService implements OnDestroy {
     this.busyOp = kind;
     this.activeRequestId = requestId;
     this.opTimer = setTimeout(() => {
-      if (this.activeRequestId !== requestId) {
-        return;
-      }
+      if (this.activeRequestId !== requestId) return;
       this.finishOp();
       this._lastError.set('Sync request timed out waiting for home peer.');
       this.updateStatus(this._serverOnline() ? 'waiting-server' : 'error');
@@ -798,21 +658,12 @@ export class PersonalLiveSyncService implements OnDestroy {
   }
 
   private broadcastStatus(): void {
-    if (!this._isLeaderTab() || !this.statusChannel) {
-      return;
-    }
-    try {
-      this.statusChannel.postMessage({
-        type: 'status',
-        tabId: this.tabId,
-        status: this._status(),
-        serverOnline: this._serverOnline(),
-        serverRev: this._serverRev(),
-        lastSyncedAt: this._lastSyncedAt(),
-        lastError: this._lastError(),
-      } satisfies LeaderStatusBroadcast);
-    } catch {
-      // Ignore closed channel errors during teardown.
-    }
+    this.leader.broadcastStatus({
+      status: this._status(),
+      serverOnline: this._serverOnline(),
+      serverRev: this._serverRev(),
+      lastSyncedAt: this._lastSyncedAt(),
+      lastError: this._lastError(),
+    });
   }
 }

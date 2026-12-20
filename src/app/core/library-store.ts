@@ -1,4 +1,4 @@
-import { OnDestroy, Service, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Service, computed, inject, signal } from '@angular/core';
 import { findDuplicateBookmarkGroups, findDuplicateTagGroups } from './duplicate-finder';
 import { IndexedDb } from './indexed-db';
 import {
@@ -42,13 +42,11 @@ function createId(): string {
 }
 
 @Service()
-export class LibraryStore implements OnDestroy {
+export class LibraryStore {
   private readonly db = inject(IndexedDb);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly tabId = createId();
-  private readonly broadcastChannel: BroadcastChannel | null =
-    typeof globalThis.BroadcastChannel === 'function'
-      ? new BroadcastChannel(LIBRARY_BROADCAST_CHANNEL)
-      : null;
+  private readonly broadcastChannel = this.initBroadcastChannel();
 
   private readonly _rawBookmarks = signal<Bookmark[]>([]);
   private readonly _rawTags = signal<Tag[]>([]);
@@ -143,29 +141,24 @@ export class LibraryStore implements OnDestroy {
     () => this.duplicateTagGroups().length + this.duplicateBookmarkGroups().length,
   );
 
-  readonly whenReady: Promise<void>;
+  readonly whenReady: Promise<void> = this.hydrate();
 
-  constructor() {
-    this.whenReady = this.hydrate();
-    if (this.broadcastChannel) {
-      this.broadcastChannel.onmessage = (event: MessageEvent) => {
-        const data = event.data as {
-          type?: string;
-          tabId?: string;
-          localMutation?: boolean;
-        } | null;
-        if (!data || data.tabId === this.tabId) {
-          return;
-        }
-        if (data.type === 'db-updated') {
-          void this.reloadFromDb(Boolean(data.localMutation));
-        }
-      };
+  private initBroadcastChannel(): BroadcastChannel | null {
+    if (typeof globalThis.BroadcastChannel !== 'function') {
+      return null;
     }
-  }
-
-  ngOnDestroy(): void {
-    this.broadcastChannel?.close();
+    const channel = new BroadcastChannel(LIBRARY_BROADCAST_CHANNEL);
+    channel.onmessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; tabId?: string; localMutation?: boolean } | null;
+      if (!data || data.tabId === this.tabId) {
+        return;
+      }
+      if (data.type === 'db-updated') {
+        void this.reloadFromDb(Boolean(data.localMutation));
+      }
+    };
+    this.destroyRef.onDestroy(() => channel.close());
+    return channel;
   }
 
   async reloadFromDb(notifyLocalMutation = false): Promise<void> {

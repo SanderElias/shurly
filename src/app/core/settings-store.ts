@@ -1,10 +1,7 @@
 import { Service, computed, signal } from '@angular/core';
 import { normalizeUrl } from './models/bookmark.model';
-import {
-  generateVaultSecret,
-  isValidCustomRelayUrl,
-  isValidVaultSecret,
-} from './sync/vault-protocol';
+import { generateVaultSecret, isValidVaultSecret } from './sync/vault-crypto';
+import { isValidCustomRelayUrl } from './sync/vault-pairing';
 
 const TITLE_ENDPOINT_KEY = 'shurly.titleEndpointUrl';
 const SHOW_PREVIEW_IMAGES_KEY = 'shurly.showPreviewImages';

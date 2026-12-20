@@ -1,20 +1,21 @@
 import { SyncSnapshot } from '../models/sync.model';
+import { deriveRoomId } from './relay-signaling';
 import {
-  VaultChunkAssembler,
-  buildLiveSyncPairingUrl,
   decodeVaultBlob,
   decryptVaultEnvelope,
   deriveVaultRoomId,
   encodeVaultBlob,
   encryptVaultEnvelope,
+  generateVaultSecret,
+  isValidVaultSecret,
+} from './vault-crypto';
+import {
+  buildLiveSyncPairingUrl,
   extractLiveSyncPairing,
   extractLiveSyncPairingFromHash,
-  generateVaultSecret,
   isValidCustomRelayUrl,
-  isValidVaultSecret,
-  splitVaultChunks,
-} from './vault-protocol';
-import { deriveRoomId } from './relay-signaling';
+} from './vault-pairing';
+import { VaultChunkAssembler, splitVaultChunks } from './vault-protocol';
 
 function createSampleSnapshot(): SyncSnapshot {
   return {
