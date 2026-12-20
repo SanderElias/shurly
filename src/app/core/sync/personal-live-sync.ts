@@ -67,6 +67,14 @@ export const LIVE_SYNC_DEBOUNCE_MS = new InjectionToken<number>('LIVE_SYNC_DEBOU
   factory: () => 1_800,
 });
 
+export const LIVE_SYNC_HELLO_RETRY_DELAYS_MS = new InjectionToken<readonly number[]>(
+  'LIVE_SYNC_HELLO_RETRY_DELAYS_MS',
+  {
+    providedIn: 'root',
+    factory: () => [1_500, 4_000, 10_000],
+  },
+);
+
 interface MirroredSyncStatus {
   readonly status: PersonalLiveSyncStatus;
   readonly serverOnline: boolean;
@@ -98,6 +106,7 @@ export class PersonalLiveSyncService {
   private readonly destroyRef = inject(DestroyRef);
   private readonly poolFactory = inject(VAULT_RELAY_POOL_FACTORY);
   private readonly debounceMs = inject(LIVE_SYNC_DEBOUNCE_MS);
+  private readonly helloRetryDelaysMs = inject(LIVE_SYNC_HELLO_RETRY_DELAYS_MS);
 
   private readonly _status = signal<PersonalLiveSyncStatus>('disabled');
   private readonly _serverOnline = signal<boolean>(false);
@@ -128,6 +137,7 @@ export class PersonalLiveSyncService {
   private activeRequestId = '';
   private opTimer: ReturnType<typeof setTimeout> | null = null;
   private debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  private helloRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private conflictRetries = 0;
   private pendingReconcile = false;
   private lastObservedMutationVersion = 0;
@@ -234,7 +244,11 @@ export class PersonalLiveSyncService {
     if (this._serverOnline() && this.serverSessionId) {
       await this.reconcileWithServer();
     } else {
+      const currentPool = this.pool;
       await this.sendHello();
+      if (!this.destroyed && this.pool === currentPool && !this._serverOnline()) {
+        this.scheduleHelloRetry(0, currentPool);
+      }
     }
   }
 
@@ -272,7 +286,11 @@ export class PersonalLiveSyncService {
     if (!this.pool || this.activeSecret !== profile.secret) {
       await this.connectRelay(profile);
     } else {
+      const currentPool = this.pool;
       await this.sendHello();
+      if (!this.destroyed && this.pool === currentPool && !this._serverOnline()) {
+        this.scheduleHelloRetry(0, currentPool);
+      }
     }
   }
 
@@ -333,6 +351,9 @@ export class PersonalLiveSyncService {
 
     this.updateStatus('waiting-server');
     await this.sendHello();
+    if (!this.destroyed && this.pool === pool && !this._serverOnline()) {
+      this.scheduleHelloRetry(0, pool);
+    }
   }
 
   private disconnectRelay(nextStatus: PersonalLiveSyncStatus): void {
@@ -369,6 +390,50 @@ export class PersonalLiveSyncService {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
     }
+    this.clearHelloRetryTimer();
+  }
+
+  private clearHelloRetryTimer(): void {
+    if (this.helloRetryTimer !== null) {
+      clearTimeout(this.helloRetryTimer);
+      this.helloRetryTimer = null;
+    }
+  }
+
+  private scheduleHelloRetry(attempt: number, pool: VaultRelayPoolHandle): void {
+    this.clearHelloRetryTimer();
+    if (
+      this.destroyed ||
+      this.pool !== pool ||
+      this._serverOnline() ||
+      !this.isEnabled() ||
+      !this.isVisible() ||
+      !this.isOnline()
+    ) {
+      return;
+    }
+    const delayMs = this.helloRetryDelaysMs[attempt];
+    if (delayMs === undefined) {
+      return;
+    }
+    this.helloRetryTimer = setTimeout(() => {
+      this.helloRetryTimer = null;
+      if (
+        this.destroyed ||
+        this.pool !== pool ||
+        this._serverOnline() ||
+        !this.isEnabled() ||
+        !this.isVisible() ||
+        !this.isOnline()
+      ) {
+        return;
+      }
+      void this.sendHello()
+        .then(() => {
+          this.scheduleHelloRetry(attempt + 1, pool);
+        })
+        .catch(() => undefined);
+    }, delayMs);
   }
 
   private scheduleDebouncedSync(): void {
@@ -404,9 +469,10 @@ export class PersonalLiveSyncService {
   }
 
   private async sendHello(): Promise<void> {
-    if (!this.pool) return;
+    if (this.destroyed || !this.pool) return;
     await this.store.whenReady;
     const localHash = await this.store.computeStateHash(PERSONAL_SCOPE);
+    if (this.destroyed || !this.pool) return;
     await this.publishEnvelope({
       version: 1,
       type: 'vault-hello',
@@ -442,6 +508,7 @@ export class PersonalLiveSyncService {
 
     switch (env.type) {
       case 'vault-state':
+        this.clearHelloRetryTimer();
         this.serverSessionId = env.fromId;
         this.serverStateHash = env.stateHash;
         this.serverHasBlob = env.hasBlob;

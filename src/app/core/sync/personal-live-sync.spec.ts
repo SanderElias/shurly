@@ -4,6 +4,7 @@ import { LibraryStore } from '../library-store';
 import { SettingsStore } from '../settings-store';
 import {
   LIVE_SYNC_DEBOUNCE_MS,
+  LIVE_SYNC_HELLO_RETRY_DELAYS_MS,
   PersonalLiveSyncService,
   VAULT_RELAY_POOL_FACTORY,
   VaultRelayPoolHandle,
@@ -34,6 +35,8 @@ class MockVaultBus {
   serverId = 'home-peer-1';
   secret = '';
   conflictNextPush = false;
+  helloCount = 0;
+  ignoreHellosRemaining = 0;
 
   createFactory() {
     return (
@@ -76,6 +79,11 @@ class MockVaultBus {
   private async handleClientPublish(pool: MockPoolRecord, cipher: string): Promise<void> {
     const env = await decryptVaultEnvelope(cipher, this.secret);
     if (env.type === 'vault-hello') {
+      this.helloCount += 1;
+      if (this.ignoreHellosRemaining > 0) {
+        this.ignoreHellosRemaining -= 1;
+        return;
+      }
       await this.sendToPool(pool, {
         version: 1,
         msgId: `state-${Date.now()}-${Math.random()}`,
@@ -196,6 +204,7 @@ describe('PersonalLiveSyncService', () => {
       providers: [
         { provide: VAULT_RELAY_POOL_FACTORY, useValue: bus.createFactory() },
         { provide: LIVE_SYNC_DEBOUNCE_MS, useValue: 25 },
+        { provide: LIVE_SYNC_HELLO_RETRY_DELAYS_MS, useValue: [40, 80, 120] },
       ],
     });
 
@@ -319,5 +328,47 @@ describe('PersonalLiveSyncService', () => {
     Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
     doc.dispatchEvent(new Event('visibilitychange'));
     await waitFor(() => bus.pools.length === 2 && service.status() === 'synced');
+  });
+
+  it('retries vault-hello with bounded backoff when initial hello is missed, discovers server, and stops retrying', async () => {
+    // Drop the first hello (e.g. faster broker connected before a shared broker was ready)
+    bus.ignoreHellosRemaining = 1;
+
+    settings.savePersonalLiveSync({ enabled: true, secret: bus.secret });
+    TestBed.tick();
+
+    await waitFor(() => service.status() === 'synced' && service.serverOnline());
+    expect(bus.helloCount).toBe(2);
+
+    // Wait beyond the remaining backoff delays to confirm retries stopped once server replied
+    await new Promise((r) => setTimeout(r, 220));
+    expect(bus.helloCount).toBe(2);
+  });
+
+  it('bounds hello retries when server is offline and cancels immediately when backgrounded', async () => {
+    bus.ignoreHellosRemaining = 99;
+
+    settings.savePersonalLiveSync({ enabled: true, secret: bus.secret });
+    TestBed.tick();
+
+    // Initial hello fires, then background immediately before retries fire
+    await waitFor(() => bus.helloCount === 1);
+    Object.defineProperty(doc, 'visibilityState', { value: 'hidden', configurable: true });
+    doc.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => service.status() === 'idle');
+
+    // Wait beyond retry schedule to confirm pending retry timer was cancelled
+    await new Promise((r) => setTimeout(r, 150));
+    expect(bus.helloCount).toBe(1);
+
+    // Return to foreground: expect 1 initial hello + 3 bounded retries (total 5) and then stop
+    Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
+    doc.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => bus.helloCount === 5);
+    expect(service.status()).toBe('waiting-server');
+
+    // Wait past the largest delay to ensure zero continuous polling
+    await new Promise((r) => setTimeout(r, 180));
+    expect(bus.helloCount).toBe(5);
   });
 });

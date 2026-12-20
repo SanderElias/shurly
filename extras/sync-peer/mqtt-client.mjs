@@ -4,6 +4,7 @@ const KEEP_ALIVE_SECONDS = 120;
 const PING_INTERVAL_MS = 55_000;
 const RECONNECT_BASE_MS = 2_000;
 const RECONNECT_MAX_MS = 60_000;
+export const MAX_MQTT_PACKET_BYTES = 64 * 1024;
 
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -105,10 +106,14 @@ function encodeDisconnectPacket() {
   return new Uint8Array([0xe0, 0x00]);
 }
 
-class MqttPacketReader {
+export class MqttPacketReader {
   buffer = new Uint8Array(0);
 
   push(chunk) {
+    if (this.buffer.length + chunk.length > MAX_MQTT_PACKET_BYTES) {
+      this.buffer = new Uint8Array(0);
+      throw new Error(`MQTT frame exceeds maximum size of ${MAX_MQTT_PACKET_BYTES} bytes.`);
+    }
     this.buffer = this.buffer.length === 0 ? chunk : concatBytes([this.buffer, chunk]);
     const packets = [];
     while (this.buffer.length >= 2) {
@@ -117,6 +122,12 @@ class MqttPacketReader {
       if (!decodedLen) break;
       const headerSize = 1 + decodedLen.bytesRead;
       const totalSize = headerSize + decodedLen.length;
+      if (decodedLen.length > MAX_MQTT_PACKET_BYTES || totalSize > MAX_MQTT_PACKET_BYTES) {
+        this.buffer = new Uint8Array(0);
+        throw new Error(
+          `MQTT packet length ${decodedLen.length} exceeds maximum size of ${MAX_MQTT_PACKET_BYTES} bytes.`,
+        );
+      }
       if (this.buffer.length < totalSize) break;
       const body = this.buffer.subarray(headerSize, totalSize);
       this.buffer = this.buffer.slice(totalSize);
@@ -187,6 +198,10 @@ export class MqttBrokerConnection {
       } else if (ArrayBuffer.isView(event.data)) {
         bytes = new Uint8Array(event.data.buffer, event.data.byteOffset, event.data.byteLength);
       } else if (event.data instanceof Blob) {
+        if (event.data.size > MAX_MQTT_PACKET_BYTES) {
+          ws.close();
+          return;
+        }
         bytes = new Uint8Array(await event.data.arrayBuffer());
       } else {
         return;

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { MAX_MQTT_PACKET_BYTES, MqttBrokerConnection, MqttPacketReader } from './mqtt-client.mjs';
 import { SyncPeerDaemon, VaultStore, deriveVaultRoomId } from './server.mjs';
 
 function createTempDir() {
@@ -332,5 +333,99 @@ test('SyncPeerDaemon handles hello, CAS push/ack, conflict stream, and size limi
   } finally {
     daemon.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('MqttPacketReader and MqttBrokerConnection reject oversized MQTT frames and close cleanly', async () => {
+  // 1. Remaining length advertising 1 MiB (0x80, 0x80, 0x40 => 1,048,576 bytes) rejects immediately
+  const reader = new MqttPacketReader();
+  const hugeHeader = new Uint8Array([0x30, 0x80, 0x80, 0x40]);
+  assert.throws(() => reader.push(hugeHeader), /exceeds maximum size/i);
+  assert.equal(reader.buffer.length, 0);
+
+  // 2. Buffered chunks exceeding MAX_MQTT_PACKET_BYTES reject before concatenating
+  const chunkReader = new MqttPacketReader();
+  const halfCap = new Uint8Array(MAX_MQTT_PACKET_BYTES / 2 + 16);
+  // First chunk advertises a valid remaining length just under MAX_MQTT_PACKET_BYTES so it stays buffered
+  const validRemLen = MAX_MQTT_PACKET_BYTES - 16;
+  halfCap[0] = 0x30;
+  halfCap[1] = (validRemLen & 0x7f) | 0x80;
+  halfCap[2] = ((validRemLen >> 7) & 0x7f) | 0x80;
+  halfCap[3] = (validRemLen >> 14) & 0x7f;
+  assert.deepEqual(chunkReader.push(halfCap), []);
+  assert.throws(
+    () => chunkReader.push(new Uint8Array(MAX_MQTT_PACKET_BYTES / 2 + 16)),
+    /exceeds maximum size/i,
+  );
+  assert.equal(chunkReader.buffer.length, 0);
+
+  // 3. MqttBrokerConnection closes the socket cleanly when an oversized remaining length arrives
+  let closeCalls = 0;
+  let activeWs = null;
+  const delivered = [];
+  const silentLogger = { info() {}, warn() {}, error() {} };
+
+  function createFakeWs() {
+    const listeners = new Map();
+    const ws = {
+      readyState: 0,
+      binaryType: 'arraybuffer',
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      emit(type, event) {
+        for (const fn of listeners.get(type) ?? []) fn(event);
+      },
+      send(data) {
+        const buf = new Uint8Array(data);
+        const type = (buf[0] & 0xf0) >> 4;
+        if (type === 1) {
+          ws.emit('message', { data: new Uint8Array([0x20, 0x02, 0x00, 0x00]).buffer });
+        } else if (type === 8) {
+          ws.emit('message', { data: new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x00]).buffer });
+        }
+      },
+      close() {
+        closeCalls += 1;
+        ws.readyState = 3;
+        ws.emit('close', {});
+      },
+    };
+    activeWs = ws;
+    queueMicrotask(() => {
+      ws.readyState = 1;
+      ws.emit('open', {});
+    });
+    return ws;
+  }
+
+  let readyCount = 0;
+  const conn = new MqttBrokerConnection(
+    'wss://test.local/mqtt',
+    'shurly/v1/test-room',
+    (payload) => delivered.push(payload),
+    () => {
+      readyCount += 1;
+    },
+    silentLogger,
+    createFakeWs,
+  );
+
+  try {
+    conn.start();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(readyCount, 1);
+    assert.equal(conn.isReady, true);
+
+    // Inject a 4-byte PUBLISH header advertising a 1 MiB frame
+    activeWs.emit('message', { data: hugeHeader.slice().buffer });
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.equal(closeCalls, 1);
+    assert.equal(conn.isReady, false);
+    assert.deepEqual(delivered, []);
+  } finally {
+    conn.close();
   }
 });
