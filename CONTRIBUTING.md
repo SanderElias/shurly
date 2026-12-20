@@ -74,6 +74,16 @@ CI=true pnpm run test:e2e
 - Put host bindings/listeners in the decorator `host` object rather than `@HostBinding` / `@HostListener`.
 - Lazy-load feature routes in [src/app/app.routes.ts](src/app/app.routes.ts).
 
+### Code Style & Architecture Guidelines
+
+ShURLy follows the [code-guidish](https://samples.selias.dev/blog/code-guidish) principles:
+
+- **No `ALL_CAPS` identifiers (hard rule)**: Never mint `ALL_CAPS` variable or constant names—not even for `const` values (this intentionally overrides the Angular Style Guide). External/handed-down names (env vars, protocol strings, platform tokens) are only accepted at the boundary where required.
+- **Naming**: Follow the modern [Angular Style Guide](https://angular.dev/style-guide), preferring file-name classification suffixes (`*.component.ts`, `*.service.ts`, `*.model.ts`) while keeping class names clean and functional without redundant suffixes (`BookmarkCard`, `LibraryStore`).
+- **Comments & TSDoc**: Explain the _why_, not the _what_. Use TSDoc on public APIs for contracts, invariants, and side effects—skip boilerplate `@param`/`@returns` tags that merely repeat TypeScript types. Link issues or 3rd-party bug reports for workarounds.
+- **Smell triggers, not rigid targets**: Treat production functions >15–25 lines, production files >~150 lines, and >4 indentation levels (including nested functions/classes) as signals to check responsibilities—not ceilings to game by fragmenting cohesive logic. Size triggers do not apply to test/spec files (or schemas, though schemas >~125 lines suggest a data-modeling smell).
+- **Composition & small APIs**: Prefer composition over inheritance and aim for 3–5 combined inputs/outputs/parameters. Cohesive domain/value objects are great; avoid grab-bag `config`/`params` objects. For UI components, 6–7 inputs/outputs on a genuine, stable leaf widget is fine; when likely to grow past that, switch to compound components (`ng-content` / composable directives).
+
 ### Styling & Budgets
 
 - Style with **Open Props** tokens and shared primitives in [src/styles/theme.css](src/styles/theme.css).
