@@ -11,11 +11,18 @@ import {
 } from './vault-crypto';
 import {
   buildLiveSyncPairingUrl,
+  buildSyncPeerCommand,
   extractLiveSyncPairing,
   extractLiveSyncPairingFromHash,
   isValidCustomRelayUrl,
+  quotePosixShellArg,
 } from './vault-pairing';
-import { VaultChunkAssembler, splitVaultChunks } from './vault-protocol';
+import {
+  MAX_VAULT_CHUNKS,
+  VaultChunkAssembler,
+  splitVaultChunks,
+  validateVaultEnvelope,
+} from './vault-protocol';
 
 function createSampleSnapshot(): SyncSnapshot {
   return {
@@ -214,5 +221,56 @@ describe('vault-protocol', () => {
         400,
       ),
     ).toThrow(/maximum allowed size/);
+
+    // Unbounded chunk total is rejected before array allocation
+    expect(() =>
+      assembler.push(
+        {
+          version: 1,
+          type: 'vault-chunk',
+          fromId: 'server-1',
+          toId: 'client-1',
+          transferId: 't-huge',
+          kind: 'pull',
+          index: 0,
+          total: MAX_VAULT_CHUNKS + 1,
+          data: 'a',
+        },
+        500,
+      ),
+    ).toThrow(/out of bounds/);
+  });
+
+  it('rejects vault-chunk envelopes exceeding MAX_VAULT_CHUNKS', () => {
+    expect(() =>
+      validateVaultEnvelope({
+        version: 1,
+        type: 'vault-chunk',
+        fromId: 'server-1',
+        toId: 'client-1',
+        transferId: 't-1',
+        kind: 'pull',
+        index: 0,
+        total: MAX_VAULT_CHUNKS + 1,
+        data: 'x',
+      }),
+    ).toThrow(/Unsupported vault envelope/);
+  });
+
+  it('safely single-quotes secret and relay URLs in generated shell commands', () => {
+    expect(quotePosixShellArg("a'b$(whoami);rm -rf /")).toBe("'a'\\''b$(whoami);rm -rf /'");
+
+    const cmd = buildSyncPeerCommand(
+      'secret123456789012345678901234',
+      "wss://broker.example.com/mqtt?x=$(id)&y='z'",
+    );
+    expect(cmd).toBe(
+      "SHURLY_SECRET='secret123456789012345678901234' RELAYS='wss://broker.example.com/mqtt?x=$(id)&y='\\''z'\\''' node extras/sync-peer/server.mjs",
+    );
+
+    const masked = buildSyncPeerCommand('secret123456789012345678901234', '', {
+      maskSecret: true,
+    });
+    expect(masked).toBe("SHURLY_SECRET='secr…1234' node extras/sync-peer/server.mjs");
   });
 });

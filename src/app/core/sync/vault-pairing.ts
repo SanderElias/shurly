@@ -81,3 +81,26 @@ export function extractLiveSyncPairing(raw: string): LiveSyncPairingInfo | null 
     return null;
   }
 }
+
+/**
+ * Safely wraps a value in POSIX single quotes so shell metacharacters
+ * (such as `$`, `;`, `&`, backticks, or spaces) can never be interpreted.
+ */
+export function quotePosixShellArg(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+export function buildSyncPeerCommand(
+  secret: string,
+  customRelayUrl = '',
+  options?: { readonly maskSecret?: boolean },
+): string {
+  const secretValue = options?.maskSecret ? `${secret.slice(0, 4)}…${secret.slice(-4)}` : secret;
+  const parts = [`SHURLY_SECRET=${quotePosixShellArg(secretValue)}`];
+  const relay = customRelayUrl.trim();
+  if (relay) {
+    parts.push(`RELAYS=${quotePosixShellArg(relay)}`);
+  }
+  parts.push('node extras/sync-peer/server.mjs');
+  return parts.join(' ');
+}

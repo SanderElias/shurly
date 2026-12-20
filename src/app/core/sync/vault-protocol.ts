@@ -1,6 +1,7 @@
 export const VAULT_CHUNK_CHARS = 8_000;
 export const VAULT_CHUNK_DELAY_MS = 20;
 export const DEFAULT_MAX_VAULT_BYTES = 5 * 1024 * 1024;
+export const MAX_VAULT_CHUNKS = 2_048;
 export const VAULT_TRANSFER_TTL_MS = 30_000;
 
 export interface VaultChunkMeta {
@@ -215,6 +216,7 @@ export function validateVaultEnvelope(raw: unknown): VaultEnvelope {
         typeof d['total'] === 'number' &&
         Number.isInteger(d['total']) &&
         d['total'] > 0 &&
+        d['total'] <= MAX_VAULT_CHUNKS &&
         d['index'] < d['total'] &&
         typeof d['data'] === 'string'
       ) {
@@ -280,6 +282,7 @@ export class VaultChunkAssembler {
     private readonly maxBytes = DEFAULT_MAX_VAULT_BYTES,
     private readonly ttlMs = VAULT_TRANSFER_TTL_MS,
     private readonly maxInflight = 16,
+    private readonly maxChunks = MAX_VAULT_CHUNKS,
   ) {}
 
   push(
@@ -287,6 +290,17 @@ export class VaultChunkAssembler {
     now = Date.now(),
   ): CompletedVaultTransfer | null {
     this.evictStale(now);
+
+    if (
+      !Number.isInteger(chunk.total) ||
+      chunk.total < 1 ||
+      chunk.total > this.maxChunks ||
+      !Number.isInteger(chunk.index) ||
+      chunk.index < 0 ||
+      chunk.index >= chunk.total
+    ) {
+      throw new Error('Vault transfer chunk count or index is out of bounds.');
+    }
 
     const key = `${chunk.fromId}:${chunk.transferId}`;
     let entry = this.transfers.get(key);

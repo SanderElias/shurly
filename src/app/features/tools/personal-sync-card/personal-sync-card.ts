@@ -14,6 +14,7 @@ import { generateVaultSecret } from '../../../core/sync/vault-crypto';
 import {
   LiveSyncPairingInfo,
   buildLiveSyncPairingUrl,
+  buildSyncPeerCommand,
   extractLiveSyncPairing,
   extractLiveSyncPairingFromHash,
 } from '../../../core/sync/vault-pairing';
@@ -122,8 +123,7 @@ export class PersonalSyncCard {
     if (!profile) {
       return '';
     }
-    const relayPrefix = profile.customRelayUrl ? `RELAYS=${profile.customRelayUrl} ` : '';
-    return `SHURLY_SECRET=${profile.secret} ${relayPrefix}node extras/sync-peer/server.mjs`;
+    return buildSyncPeerCommand(profile.secret, profile.customRelayUrl);
   });
 
   protected readonly maskedCommand = computed(() => {
@@ -131,9 +131,7 @@ export class PersonalSyncCard {
     if (!profile) {
       return '';
     }
-    const relayPrefix = profile.customRelayUrl ? `RELAYS=${profile.customRelayUrl} ` : '';
-    const masked = `${profile.secret.slice(0, 4)}…${profile.secret.slice(-4)}`;
-    return `SHURLY_SECRET=${masked} ${relayPrefix}node extras/sync-peer/server.mjs`;
+    return buildSyncPeerCommand(profile.secret, profile.customRelayUrl, { maskSecret: true });
   });
 
   private readonly pairingFragmentEffect = effect(() => {

@@ -66,7 +66,9 @@ export class SyncPeerDaemon {
 
     const handlePayload = (rawCiphertext) => {
       if (this.closed) return;
-      void this.processCiphertext(room, rawCiphertext);
+      this.processCiphertext(room, rawCiphertext).catch((err) => {
+        this.logger.error(`[sync-peer] Failed to process message: ${err?.message ?? err}`);
+      });
     };
 
     for (const relayUrl of this.relays) {
@@ -74,7 +76,11 @@ export class SyncPeerDaemon {
         relayUrl,
         room.topic,
         handlePayload,
-        () => void this.publishState(room),
+        () => {
+          this.publishState(room).catch((err) => {
+            this.logger.error(`[sync-peer] Failed to publish vault state: ${err?.message ?? err}`);
+          });
+        },
         this.logger,
         this.createWebSocket,
       );

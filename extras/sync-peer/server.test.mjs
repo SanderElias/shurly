@@ -302,6 +302,33 @@ test('SyncPeerDaemon handles hello, CAS push/ack, conflict stream, and size limi
     const errEnv = receivedEnvelopes.find((e) => e.type === 'vault-error');
     assert.ok(errEnv, 'expected vault-error for oversized payload');
     assert.equal(errEnv.code, 'payload-too-large');
+
+    // 5. Malicious unbounded chunk total -> rejected safely without RangeError or crash
+    clientWs.send(
+      encodePublish(
+        expectedTopic,
+        await encrypt({
+          version: 1,
+          msgId: 'p4',
+          type: 'vault-chunk',
+          fromId: 'client-test',
+          toId: state0.serverId,
+          transferId: 'tx-huge-total',
+          kind: 'push',
+          index: 0,
+          total: 100_000_000,
+          data: 'x',
+          meta: { requestId: 'req-huge', baseRev: 1, stateHash: 'hash-huge', updatedAt: 1237 },
+        }),
+      ),
+    );
+
+    await new Promise((r) => setTimeout(r, 50));
+    const chunkErr = receivedEnvelopes.find(
+      (e) => e.type === 'vault-error' && e.requestId === 'req-huge',
+    );
+    assert.ok(chunkErr, 'expected vault-error for unbounded chunk total');
+    assert.equal(chunkErr.code, 'inconsistent-chunk');
   } finally {
     daemon.close();
     fs.rmSync(dir, { recursive: true, force: true });

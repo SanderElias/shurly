@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const DEFAULT_MAX_VAULT_BYTES = 5 * 1024 * 1024;
+export const MAX_VAULT_CHUNKS = 2_048;
 const TRANSFER_TTL_MS = 30_000;
 
 /**
@@ -88,14 +89,35 @@ export class VaultStore {
 }
 
 export class ChunkAssembler {
-  constructor(maxBytes = DEFAULT_MAX_VAULT_BYTES, ttlMs = TRANSFER_TTL_MS) {
+  constructor(
+    maxBytes = DEFAULT_MAX_VAULT_BYTES,
+    ttlMs = TRANSFER_TTL_MS,
+    maxChunks = MAX_VAULT_CHUNKS,
+  ) {
     this.maxBytes = maxBytes;
     this.ttlMs = ttlMs;
+    this.maxChunks = maxChunks;
     this.transfers = new Map();
   }
 
   push(chunk, now = Date.now()) {
     this.evictStale(now);
+    if (
+      !chunk ||
+      typeof chunk.transferId !== 'string' ||
+      !chunk.transferId ||
+      (chunk.kind !== 'pull' && chunk.kind !== 'push') ||
+      !Number.isInteger(chunk.total) ||
+      chunk.total < 1 ||
+      chunk.total > this.maxChunks ||
+      !Number.isInteger(chunk.index) ||
+      chunk.index < 0 ||
+      chunk.index >= chunk.total ||
+      typeof chunk.data !== 'string'
+    ) {
+      return { error: 'inconsistent-chunk' };
+    }
+
     const key = `${chunk.fromId}:${chunk.transferId}`;
     let entry = this.transfers.get(key);
     if (!entry) {
