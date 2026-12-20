@@ -90,21 +90,6 @@ function setsEqual(a: readonly string[], b: readonly string[]): boolean {
   return b.every((item) => setA.has(item));
 }
 
-function recordNumbersEqual(
-  a: Readonly<Record<string, number>> | undefined,
-  b: Readonly<Record<string, number>> | undefined,
-): boolean {
-  const objA = a ?? {};
-  const objB = b ?? {};
-  const keysA = Object.keys(objA);
-  const keysB = Object.keys(objB);
-  if (keysA.length !== keysB.length) return false;
-  for (const key of keysA) {
-    if (objA[key] !== objB[key]) return false;
-  }
-  return true;
-}
-
 function bookmarksEqual(a: Bookmark, b: Bookmark): boolean {
   return (
     a.id === b.id &&
@@ -119,18 +104,14 @@ function bookmarksEqual(a: Bookmark, b: Bookmark): boolean {
     setsEqual(a.tagIds, b.tagIds) &&
     setsEqual(a.removedTagIds, b.removedTagIds) &&
     usageEquals(a.usage, b.usage) &&
-    (a.fieldUpdatedAt?.url ?? 0) === (b.fieldUpdatedAt?.url ?? 0) &&
-    (a.fieldUpdatedAt?.title ?? 0) === (b.fieldUpdatedAt?.title ?? 0) &&
-    (a.fieldUpdatedAt?.description ?? 0) === (b.fieldUpdatedAt?.description ?? 0) &&
-    (a.fieldUpdatedAt?.descriptionPrevHash ?? '') ===
-      (b.fieldUpdatedAt?.descriptionPrevHash ?? '') &&
-    (a.fieldUpdatedAt?.imageUrl ?? 0) === (b.fieldUpdatedAt?.imageUrl ?? 0) &&
-    (a.fieldUpdatedAt?.iconUrl ?? 0) === (b.fieldUpdatedAt?.iconUrl ?? 0) &&
-    recordNumbersEqual(a.tagUpdatedAt, b.tagUpdatedAt)
+    serializeFieldUpdatedAt(a) === serializeFieldUpdatedAt(b) &&
+    serializeTagUpdatedAt(a) === serializeTagUpdatedAt(b)
   );
 }
 
 function tagsEqual(a: Tag, b: Tag): boolean {
+  const aDescAt = Number.isFinite(a.descriptionUpdatedAt) ? a.descriptionUpdatedAt : a.updatedAt;
+  const bDescAt = Number.isFinite(b.descriptionUpdatedAt) ? b.descriptionUpdatedAt : b.updatedAt;
   return (
     a.id === b.id &&
     a.label === b.label &&
@@ -139,7 +120,7 @@ function tagsEqual(a: Tag, b: Tag): boolean {
     a.createdAt === b.createdAt &&
     a.updatedAt === b.updatedAt &&
     a.deletedAt === b.deletedAt &&
-    (a.descriptionUpdatedAt ?? 0) === (b.descriptionUpdatedAt ?? 0) &&
+    aDescAt === bDescAt &&
     (a.descriptionPrevHash ?? '') === (b.descriptionPrevHash ?? '')
   );
 }
@@ -303,25 +284,36 @@ export function mergeDescriptionSafe(
   const maxAt = Math.max(localAt, incomingAt);
 
   if (a === b) {
+    let prevHash: string | undefined;
+    if (localAt !== incomingAt) {
+      prevHash = localAt > incomingAt ? localPrevHash : incomingPrevHash;
+    } else if (localPrevHash && incomingPrevHash) {
+      prevHash = localPrevHash >= incomingPrevHash ? localPrevHash : incomingPrevHash;
+    } else {
+      prevHash = localPrevHash || incomingPrevHash;
+    }
     return {
       description: a,
       updatedAt: maxAt,
-      ...(localAt >= incomingAt
-        ? localPrevHash
-          ? { prevHash: localPrevHash }
-          : {}
-        : incomingPrevHash
-          ? { prevHash: incomingPrevHash }
-          : {}),
+      ...(prevHash ? { prevHash } : {}),
     };
   }
 
   // Fast-forward: incoming evolved directly from local's current text
-  if (incomingPrevHash && incomingPrevHash === hashText(a) && incomingAt >= localAt) {
+  const incomingFastForward =
+    Boolean(incomingPrevHash) && incomingPrevHash === hashText(a) && incomingAt >= localAt;
+  // Fast-forward: local evolved directly from incoming's current text
+  const localFastForward =
+    Boolean(localPrevHash) && localPrevHash === hashText(b) && localAt >= incomingAt;
+  if (incomingFastForward && localFastForward) {
+    return b > a
+      ? { description: b, updatedAt: incomingAt, prevHash: incomingPrevHash }
+      : { description: a, updatedAt: localAt, prevHash: localPrevHash };
+  }
+  if (incomingFastForward) {
     return { description: b, updatedAt: incomingAt, prevHash: incomingPrevHash };
   }
-  // Fast-forward: local evolved directly from incoming's current text
-  if (localPrevHash && localPrevHash === hashText(b) && localAt >= incomingAt) {
+  if (localFastForward) {
     return { description: a, updatedAt: localAt, prevHash: localPrevHash };
   }
 
@@ -537,6 +529,31 @@ function mergeBookmarkTagsPersonal(
   };
 }
 
+function mergeOptionalUrlField(
+  localVal: string | undefined,
+  localAt: number,
+  incomingVal: string | undefined,
+  incomingAt: number,
+  isUrlCollision: boolean,
+): string | undefined {
+  if (isUrlCollision) {
+    if (localVal && incomingVal) {
+      if (incomingAt !== localAt) {
+        return incomingAt > localAt ? incomingVal : localVal;
+      }
+      return incomingVal > localVal ? incomingVal : localVal;
+    }
+    return localVal ?? incomingVal;
+  }
+  if (incomingAt !== localAt) {
+    return incomingAt > localAt ? incomingVal : localVal;
+  }
+  if (localVal && incomingVal) {
+    return incomingVal > localVal ? incomingVal : localVal;
+  }
+  return incomingVal ?? localVal;
+}
+
 function mergePersonalBookmarkPair(
   local: Bookmark,
   incoming: Bookmark,
@@ -570,32 +587,24 @@ function mergePersonalBookmarkPair(
 
   const localImageAt = local.fieldUpdatedAt?.imageUrl ?? local.updatedAt;
   const incImageAt = incoming.fieldUpdatedAt?.imageUrl ?? incoming.updatedAt;
-  const imageUrl = isUrlCollision
-    ? local.imageUrl && incoming.imageUrl
-      ? incImageAt > localImageAt
-        ? incoming.imageUrl
-        : local.imageUrl
-      : (local.imageUrl ?? incoming.imageUrl)
-    : incImageAt !== localImageAt
-      ? incImageAt > localImageAt
-        ? incoming.imageUrl
-        : local.imageUrl
-      : (incoming.imageUrl ?? local.imageUrl);
+  const imageUrl = mergeOptionalUrlField(
+    local.imageUrl,
+    localImageAt,
+    incoming.imageUrl,
+    incImageAt,
+    isUrlCollision,
+  );
   const imageUrlAt = Math.max(localImageAt, incImageAt);
 
   const localIconAt = local.fieldUpdatedAt?.iconUrl ?? local.updatedAt;
   const incIconAt = incoming.fieldUpdatedAt?.iconUrl ?? incoming.updatedAt;
-  const iconUrl = isUrlCollision
-    ? local.iconUrl && incoming.iconUrl
-      ? incIconAt > localIconAt
-        ? incoming.iconUrl
-        : local.iconUrl
-      : (local.iconUrl ?? incoming.iconUrl)
-    : incIconAt !== localIconAt
-      ? incIconAt > localIconAt
-        ? incoming.iconUrl
-        : local.iconUrl
-      : (incoming.iconUrl ?? local.iconUrl);
+  const iconUrl = mergeOptionalUrlField(
+    local.iconUrl,
+    localIconAt,
+    incoming.iconUrl,
+    incIconAt,
+    isUrlCollision,
+  );
   const iconUrlAt = Math.max(localIconAt, incIconAt);
 
   const mergedTags = mergeBookmarkTagsPersonal(local, incoming, isUrlCollision);
@@ -1023,6 +1032,7 @@ export function mergeSyncSnapshot(
           ...loser,
           deletedAt: tombstoneTime,
           updatedAt: tombstoneTime,
+          usage: {},
         };
 
         const prevWinner = bookmarkMap.get(canonicalBm.id);
@@ -1396,6 +1406,49 @@ export function mergeSyncSnapshot(
   };
 }
 
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function serializeUsage(usage: Readonly<Record<string, number>>): string {
+  return Object.entries(usage)
+    .filter(([, count]) => Number.isFinite(count) && count > 0)
+    .sort(([a], [b]) => compareStrings(a, b))
+    .map(([devId, count]) => `${devId}=${count}`)
+    .join(',');
+}
+
+function serializeFieldUpdatedAt(bm: Bookmark): string {
+  const f = bm.fieldUpdatedAt;
+  const urlAt = Number.isFinite(f?.url) ? f!.url! : bm.updatedAt;
+  const titleAt = Number.isFinite(f?.title) ? f!.title! : bm.updatedAt;
+  const descAt = Number.isFinite(f?.description) ? f!.description! : bm.updatedAt;
+  const descPrevHash = f?.descriptionPrevHash ?? '';
+  const imageAt = Number.isFinite(f?.imageUrl) ? f!.imageUrl! : bm.updatedAt;
+  const iconAt = Number.isFinite(f?.iconUrl) ? f!.iconUrl! : bm.updatedAt;
+  return `${urlAt},${titleAt},${descAt},${descPrevHash},${imageAt},${iconAt}`;
+}
+
+function serializeTagUpdatedAt(bm: Bookmark): string {
+  const effective = new Map<string, number>();
+  for (const tid of uniqueStrings([...bm.tagIds, ...bm.removedTagIds])) {
+    const explicit = bm.tagUpdatedAt?.[tid];
+    effective.set(tid, Number.isFinite(explicit) ? explicit! : bm.updatedAt);
+  }
+  if (bm.tagUpdatedAt) {
+    for (const [rawTid, ts] of Object.entries(bm.tagUpdatedAt)) {
+      const tid = rawTid.trim();
+      if (tid && Number.isFinite(ts) && !effective.has(tid)) {
+        effective.set(tid, ts);
+      }
+    }
+  }
+  return Array.from(effective.entries())
+    .sort(([a], [b]) => compareStrings(a, b))
+    .map(([tid, ts]) => `${tid}=${ts}`)
+    .join(',');
+}
+
 /**
  * Computes a short deterministic fingerprint of the local state for a given sync scope.
  */
@@ -1403,22 +1456,38 @@ export function computeScopeStateHash(state: LibraryStateSnapshot, scope: SyncSc
   const snapshot = extractSyncSnapshot(state, scope, '');
   const parts: string[] = [];
 
-  for (const tag of [...snapshot.tags].sort((a, b) => a.id.localeCompare(b.id))) {
-    parts.push(
-      `t:${tag.id}:${tag.updatedAt}:${tag.deletedAt ?? 0}:${tag.label}:${tag.description}:${tag.isCollection ? 1 : 0}`,
-    );
+  for (const tag of [...snapshot.tags].sort((a, b) => compareStrings(a.id, b.id))) {
+    const base = `t:${tag.id}:${tag.updatedAt}:${tag.deletedAt ?? 0}:${tag.label}:${tag.description}:${tag.isCollection ? 1 : 0}`;
+    if (scope.kind === 'personal') {
+      const descAt = Number.isFinite(tag.descriptionUpdatedAt)
+        ? tag.descriptionUpdatedAt
+        : tag.updatedAt;
+      parts.push(`${base}:${tag.createdAt}:${descAt}:${tag.descriptionPrevHash ?? ''}`);
+    } else {
+      parts.push(base);
+    }
   }
-  for (const bm of [...snapshot.bookmarks].sort((a, b) => a.id.localeCompare(b.id))) {
-    const usageTotal = Object.values(bm.usage).reduce((sum, n) => sum + (n > 0 ? n : 0), 0);
-    parts.push(
-      `b:${bm.id}:${bm.updatedAt}:${bm.deletedAt ?? 0}:${bm.url}:${bm.title}:${bm.description}:${bm.imageUrl ?? ''}:${bm.iconUrl ?? ''}:${bm.tagIds.join(',')}:${usageTotal}`,
-    );
+  for (const bm of [...snapshot.bookmarks].sort((a, b) => compareStrings(a.id, b.id))) {
+    const sortedTagIds = uniqueStrings(bm.tagIds).sort(compareStrings).join(',');
+    const usageEntries = serializeUsage(bm.usage);
+    const normalizedUrl = normalizeUrl(bm.url) ?? bm.url;
+    const base = `b:${bm.id}:${bm.updatedAt}:${bm.deletedAt ?? 0}:${normalizedUrl}:${bm.title}:${bm.description}:${bm.imageUrl ?? ''}:${bm.iconUrl ?? ''}:${sortedTagIds}:${usageEntries}`;
+    if (scope.kind === 'personal') {
+      const sortedRemovedTagIds = uniqueStrings(bm.removedTagIds).sort(compareStrings).join(',');
+      parts.push(
+        `${base}:${bm.createdAt}:${sortedRemovedTagIds}:${serializeFieldUpdatedAt(bm)}:${serializeTagUpdatedAt(bm)}`,
+      );
+    } else {
+      parts.push(base);
+    }
   }
   if (scope.kind === 'personal') {
-    for (const devId of [...(snapshot.personalDeviceIds ?? [])].sort()) {
+    for (const devId of [...(snapshot.personalDeviceIds ?? [])].sort(compareStrings)) {
       parts.push(`d:${devId}`);
     }
-    const evIds = (snapshot.usageEvents ?? []).map((e) => `${e.id}:${e.bookmarkId}`).sort();
+    const evIds = (snapshot.usageEvents ?? [])
+      .map((e) => `${e.id}:${e.bookmarkId}`)
+      .sort(compareStrings);
     parts.push(`e:${evIds.length}:${evIds.join(',')}`);
   }
 

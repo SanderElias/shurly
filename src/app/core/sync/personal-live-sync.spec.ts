@@ -10,6 +10,7 @@ import {
   VaultRelayPoolHandle,
 } from './personal-live-sync';
 import { RelayEndpoint } from './relay-adapter';
+import { computeScopeStateHash } from './sync-engine';
 import {
   decryptVaultEnvelope,
   encodeVaultBlob,
@@ -370,5 +371,59 @@ describe('PersonalLiveSyncService', () => {
     // Wait past the largest delay to ensure zero continuous polling
     await new Promise((r) => setTimeout(r, 180));
     expect(bus.helloCount).toBe(5);
+  });
+
+  it('pulls and reconciles when remote vault differs only in LWW metadata despite identical visible fields', async () => {
+    await store.addBookmark({
+      url: 'https://angular.dev/',
+      title: 'Angular',
+      description: 'Framework docs',
+      tags: ['web'],
+    });
+    const localSnapshot = await store.buildSyncSnapshot({ kind: 'personal' });
+    const baseBm = localSnapshot.bookmarks[0];
+    const remoteSnapshot = {
+      ...localSnapshot,
+      bookmarks: [
+        {
+          ...baseBm,
+          removedTagIds: ['tag-removed-elsewhere'],
+          tagUpdatedAt: {
+            ...(baseBm.tagUpdatedAt ?? {}),
+            'tag-removed-elsewhere': baseBm.updatedAt,
+          },
+        },
+      ],
+    };
+
+    const localHash = await store.computeStateHash({ kind: 'personal' });
+    const remoteHash = computeScopeStateHash(
+      {
+        bookmarks: remoteSnapshot.bookmarks,
+        tags: remoteSnapshot.tags,
+        usageEvents: remoteSnapshot.usageEvents,
+        personalDeviceIds: remoteSnapshot.personalDeviceIds,
+      },
+      { kind: 'personal' },
+    );
+    expect(remoteHash).not.toBe(localHash);
+
+    bus.rev = 2;
+    bus.stateHash = remoteHash;
+    bus.blob = await encodeVaultBlob(remoteSnapshot, bus.secret);
+
+    settings.savePersonalLiveSync({ enabled: true, secret: bus.secret });
+    TestBed.tick();
+
+    await waitFor(
+      () =>
+        service.status() === 'synced' &&
+        (store.bookmarks().find((b) => b.id === baseBm.id)?.removedTagIds ?? []).includes(
+          'tag-removed-elsewhere',
+        ),
+    );
+    // Converged cleanly to the server's state hash without an unnecessary push
+    expect(bus.rev).toBe(2);
+    expect(await store.computeStateHash({ kind: 'personal' })).toBe(remoteHash);
   });
 });
