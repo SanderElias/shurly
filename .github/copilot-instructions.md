@@ -50,9 +50,13 @@ Always flag PRs that violate this rule:
 ### 4. Angular 22, TypeScript & Styling Standards
 
 - Strict TypeScript; flag any new `any` type (prefer `unknown` with narrowing).
+- **No `ALL_CAPS` identifiers (hard rule)**: Flag newly minted `ALL_CAPS` variable or constant names—not even for `const` values (this intentionally overrides the Angular Style Guide). Do **not** flag external/handed-down names required at boundaries (env vars, protocol strings like `'AES-GCM'`, or framework tokens).
 - **Standalone components only** (no `NgModules`).
 - Do **not** set `standalone: true` or `changeDetection: ChangeDetectionStrategy.OnPush` explicitly (both are Angular 22 defaults).
 - Prefer Signals (`signal`, `computed`, `linkedSignal`, `input`, `output`, `model`), Signal Forms (`@angular/forms/signals`), `@Service()`, `inject()`, native template control flow (`@if`, `@for`, `@switch`, `@let`), `host` metadata (no `@HostBinding`/`@HostListener`), and direct `class`/`style` bindings (no `ngClass`/`ngStyle`/`CommonModule`).
+- **Naming**: Follow the modern [Angular Style Guide](https://angular.dev/style-guide), preferring file-name classification suffixes (`*.component.ts`, `*.service.ts`, `*.model.ts`) while keeping class names clean and functional without redundant suffixes (`BookmarkCard`, `LibraryStore`).
+- **Code-guidish smell triggers (non-blocking suggestions, not rigid rules)**: Adapted from [code-guidish](https://samples.selias.dev/blog/code-guidish) — production functions >15–25 lines, production files >~150 lines (excludes tests/specs and schemas, though schemas >~125 lines hint at a data-modeling smell), >4 levels of indentation (including nested functions/classes), or >3–5 combined inputs/outputs/parameters (6–7 is fine on genuine, stable leaf UI widgets; suggest compound components when likely to grow; allow cohesive domain/value objects, flag grab-bag `config`/`params` objects). Only raise these when there is a real responsibility/readability problem—never ask to fragment cohesive linear logic just to hit a number.
+- **Comments & TSDoc**: Comment the _why_, not the _what_; omit boilerplate `@param`/`@returns` tags that repeat TypeScript types.
 - Style with **Open Props** tokens and shared primitives in `src/styles/theme.css`.
 - Flag component stylesheets approaching or exceeding the **4 kB** budget (`angular.json`); suggest moving shared primitives to `src/styles/theme.css`.
 
