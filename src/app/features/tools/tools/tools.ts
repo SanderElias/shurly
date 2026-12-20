@@ -10,9 +10,10 @@ import { PageTitleFetcher } from '../../../core/page-title-fetcher';
 import { SHURLY_PROTOCOL_SCHEME } from '../../../core/protocol-handler';
 import { PwaInstallService } from '../../../core/pwa-install';
 import { SettingsStore, isValidTitleEndpoint } from '../../../core/settings-store';
+import { PersonalSyncCard } from '../personal-sync-card/personal-sync-card';
 
 @Component({
-  imports: [FormField],
+  imports: [FormField, PersonalSyncCard],
   selector: 'app-tools',
   styleUrl: './tools.css',
   templateUrl: './tools.html',

@@ -1,0 +1,95 @@
+:host {
+  display: contents;
+}
+
+.sync-card {
+  display: grid;
+  gap: var(--size-3);
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.sync-card h2 {
+  margin: 0;
+  font-size: var(--font-size-3);
+}
+
+.sync-card p {
+  margin: 0;
+  color: var(--text-2);
+}
+
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--size-2);
+}
+
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-2);
+}
+
+.sync-form {
+  display: grid;
+  gap: var(--size-3);
+}
+
+.sync-profile,
+.sync-setup-block,
+.sync-qr-wrap {
+  display: grid;
+  gap: var(--size-2);
+  min-inline-size: 0;
+}
+
+.pairing-banner {
+  display: grid;
+  gap: var(--size-2);
+  padding: var(--size-3);
+  border-radius: var(--radius-control);
+  background: var(--brand-soft);
+}
+
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: var(--size-2);
+  font-size: var(--font-size-0);
+  cursor: pointer;
+}
+
+.secret-input-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--size-1);
+}
+
+.secret-input-row input {
+  flex: 1 1 11rem;
+  min-inline-size: 0;
+}
+
+.sync-details {
+  display: grid;
+  gap: var(--size-2);
+}
+
+.sync-details summary {
+  cursor: pointer;
+  font-size: var(--font-size-0);
+  font-weight: var(--font-weight-6);
+  color: var(--text-2);
+}
+
+.sync-qr-wrap {
+  justify-items: start;
+}
+
+.status-ok {
+  color: var(--success);
+  font-size: var(--font-size-0);
+  font-weight: var(--font-weight-6);
+}

@@ -17,6 +17,12 @@ function makeTag(overrides: Partial<Tag> = {}): Tag {
     createdAt: overrides.createdAt ?? 1000,
     updatedAt: overrides.updatedAt ?? 1000,
     deletedAt: overrides.deletedAt ?? null,
+    ...(overrides.descriptionUpdatedAt !== undefined
+      ? { descriptionUpdatedAt: overrides.descriptionUpdatedAt }
+      : {}),
+    ...(overrides.descriptionPrevHash !== undefined
+      ? { descriptionPrevHash: overrides.descriptionPrevHash }
+      : {}),
   };
 }
 
@@ -659,5 +665,377 @@ describe('sync-engine', () => {
     expect(sharedResult.bookmarks.find((b) => b.id === 'bm-has-img')?.imageUrl).toBe(
       'https://open-props.style/local.png',
     );
+  });
+
+  it('distinguishes personal state hashes when LWW metadata or per-device usage differs despite identical visible fields', () => {
+    const scope = { kind: 'personal' as const };
+    const baseTag = makeTag({
+      id: 'tag-1',
+      label: 'angular',
+      description: 'Framework notes',
+      createdAt: 1000,
+      updatedAt: 2000,
+      descriptionUpdatedAt: 2000,
+      descriptionPrevHash: hashText('Old framework notes'),
+    });
+    const baseBm = makeBookmark({
+      id: 'bm-1',
+      url: 'https://angular.dev/',
+      title: 'Angular',
+      description: 'Docs',
+      tagIds: ['tag-1'],
+      removedTagIds: [],
+      createdAt: 1000,
+      updatedAt: 2000,
+      usage: { 'dev-a': 2, 'dev-b': 1 },
+      fieldUpdatedAt: {
+        url: 2000,
+        title: 2000,
+        description: 2000,
+        descriptionPrevHash: hashText('Old docs'),
+        imageUrl: 2000,
+        iconUrl: 2000,
+      },
+      tagUpdatedAt: { 'tag-1': 2000 },
+    });
+    const baseState = {
+      bookmarks: [baseBm],
+      tags: [baseTag],
+      usageEvents: [],
+      personalDeviceIds: ['dev-a', 'dev-b'],
+    };
+    const baseHash = computeScopeStateHash(baseState, scope);
+
+    // Different removedTagIds
+    expect(
+      computeScopeStateHash(
+        {
+          ...baseState,
+          bookmarks: [
+            {
+              ...baseBm,
+              removedTagIds: ['tag-removed'],
+              tagUpdatedAt: { 'tag-1': 2000, 'tag-removed': 1900 },
+            },
+          ],
+        },
+        scope,
+      ),
+    ).not.toBe(baseHash);
+
+    // Different fieldUpdatedAt timestamps (title, url, description, imageUrl, iconUrl)
+    for (const field of ['url', 'title', 'description', 'imageUrl', 'iconUrl'] as const) {
+      expect(
+        computeScopeStateHash(
+          {
+            ...baseState,
+            bookmarks: [
+              {
+                ...baseBm,
+                fieldUpdatedAt: { ...baseBm.fieldUpdatedAt, [field]: 1500 },
+              },
+            ],
+          },
+          scope,
+        ),
+      ).not.toBe(baseHash);
+    }
+
+    // Different bookmark descriptionPrevHash
+    expect(
+      computeScopeStateHash(
+        {
+          ...baseState,
+          bookmarks: [
+            {
+              ...baseBm,
+              fieldUpdatedAt: {
+                ...baseBm.fieldUpdatedAt,
+                descriptionPrevHash: hashText('Different prev docs'),
+              },
+            },
+          ],
+        },
+        scope,
+      ),
+    ).not.toBe(baseHash);
+
+    // Different tagUpdatedAt
+    expect(
+      computeScopeStateHash(
+        {
+          ...baseState,
+          bookmarks: [{ ...baseBm, tagUpdatedAt: { 'tag-1': 1500 } }],
+        },
+        scope,
+      ),
+    ).not.toBe(baseHash);
+
+    // Different tag descriptionUpdatedAt
+    expect(
+      computeScopeStateHash(
+        {
+          ...baseState,
+          tags: [{ ...baseTag, descriptionUpdatedAt: 1500 }],
+        },
+        scope,
+      ),
+    ).not.toBe(baseHash);
+
+    // Different tag descriptionPrevHash
+    expect(
+      computeScopeStateHash(
+        {
+          ...baseState,
+          tags: [{ ...baseTag, descriptionPrevHash: hashText('Different prev tag desc') }],
+        },
+        scope,
+      ),
+    ).not.toBe(baseHash);
+
+    // Different per-device usage distribution with identical total (3)
+    expect(
+      computeScopeStateHash(
+        {
+          ...baseState,
+          bookmarks: [{ ...baseBm, usage: { 'dev-a': 1, 'dev-b': 2 } }],
+        },
+        scope,
+      ),
+    ).not.toBe(baseHash);
+
+    // Canonical normalization: zero usage entries, unsorted tagIds/removedTagIds, and omitted timestamps matching updatedAt hash identically
+    const normalizedA = {
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-norm',
+          tagIds: ['tag-b', 'tag-a'],
+          removedTagIds: ['tag-y', 'tag-x'],
+          updatedAt: 2000,
+          usage: { 'dev-b': 1, 'dev-a': 2, 'dev-zero': 0 },
+        }),
+      ],
+      tags: [makeTag({ id: 'tag-a', updatedAt: 2000 })],
+    };
+    const normalizedB = {
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-norm',
+          tagIds: ['tag-a', 'tag-b'],
+          removedTagIds: ['tag-x', 'tag-y'],
+          updatedAt: 2000,
+          usage: { 'dev-a': 2, 'dev-b': 1 },
+          fieldUpdatedAt: {
+            url: 2000,
+            title: 2000,
+            description: 2000,
+            imageUrl: 2000,
+            iconUrl: 2000,
+          },
+          tagUpdatedAt: { 'tag-a': 2000, 'tag-b': 2000, 'tag-x': 2000, 'tag-y': 2000 },
+        }),
+      ],
+      tags: [makeTag({ id: 'tag-a', updatedAt: 2000, descriptionUpdatedAt: 2000 })],
+    };
+    expect(computeScopeStateHash(normalizedA, scope)).toBe(
+      computeScopeStateHash(normalizedB, scope),
+    );
+  });
+
+  it('converges to the exact same personal computeScopeStateHash after bidirectional merge of divergent snapshots', () => {
+    const scope = { kind: 'personal' as const };
+    const baseDesc = 'Initial shared note';
+
+    const stateA = {
+      bookmarks: [
+        // Independent URL collision with partial fieldUpdatedAt and local usage event
+        makeBookmark({
+          id: 'bm-laptop-dup',
+          url: 'https://angular.dev/',
+          title: 'Angular Laptop',
+          description: 'Laptop note',
+          imageUrl: 'https://angular.dev/laptop.png',
+          tagIds: ['tag-laptop-ang', 'tag-shared'],
+          removedTagIds: ['tag-old'],
+          createdAt: 1000,
+          updatedAt: 2000,
+          usage: { 'dev-laptop': 2, 'dev-zero': 0 },
+          fieldUpdatedAt: { url: 1000, title: 2000, description: 2000, imageUrl: 2000 },
+          tagUpdatedAt: { 'tag-laptop-ang': 2000, 'tag-shared': 1800, 'tag-old': 1900 },
+        }),
+        // Same ID with concurrent edits, equal-timestamp image/icon tie, and divergent tag add/remove
+        makeBookmark({
+          id: 'bm-concurrent',
+          url: 'https://vitest.dev/',
+          title: 'Vitest Updated On Laptop',
+          description: 'Laptop concurrent edit',
+          imageUrl: 'https://vitest.dev/a.png',
+          iconUrl: 'https://vitest.dev/a.ico',
+          tagIds: ['tag-laptop-ang', 'tag-a-only'],
+          removedTagIds: ['tag-removed-on-a'],
+          createdAt: 1000,
+          updatedAt: 3000,
+          usage: { 'dev-laptop': 4 },
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 3000,
+            description: 3000,
+            descriptionPrevHash: hashText(baseDesc),
+            imageUrl: 3000,
+            iconUrl: 3000,
+          },
+          tagUpdatedAt: { 'tag-laptop-ang': 1000, 'tag-a-only': 2900, 'tag-removed-on-a': 3000 },
+        }),
+        // Same ID with identical text and equal timestamp but different descriptionPrevHash
+        makeBookmark({
+          id: 'bm-same-desc-tie',
+          url: 'https://playwright.dev/',
+          title: 'Playwright',
+          description: 'Same text',
+          tagIds: ['tag-shared'],
+          createdAt: 1000,
+          updatedAt: 2500,
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 1000,
+            description: 2500,
+            descriptionPrevHash: hashText('prev-a'),
+          },
+        }),
+      ],
+      tags: [
+        makeTag({
+          id: 'tag-laptop-ang',
+          label: 'Angular',
+          description: 'Laptop tag desc',
+          createdAt: 1000,
+          updatedAt: 2000,
+          descriptionUpdatedAt: 2000,
+        }),
+        makeTag({
+          id: 'tag-shared',
+          label: 'shared',
+          description: 'Same tag note',
+          createdAt: 1000,
+          updatedAt: 2200,
+          descriptionUpdatedAt: 2200,
+          descriptionPrevHash: hashText('tag-prev-a'),
+        }),
+      ],
+      usageEvents: [
+        { id: 'ev-l1', bookmarkId: 'bm-laptop-dup', deviceId: 'dev-laptop', usedAt: 1500 },
+      ],
+      personalDeviceIds: ['dev-laptop'],
+    };
+
+    const stateB = {
+      bookmarks: [
+        makeBookmark({
+          id: 'bm-phone-dup',
+          url: 'https://angular.dev',
+          title: 'Angular Phone',
+          description: 'Phone note',
+          imageUrl: 'https://angular.dev/phone.png',
+          tagIds: ['tag-phone-ang', 'tag-phone-css'],
+          removedTagIds: [],
+          createdAt: 1500,
+          updatedAt: 2500,
+          usage: {},
+          fieldUpdatedAt: { url: 1500, title: 1500, description: 2500, imageUrl: 2000 },
+          tagUpdatedAt: { 'tag-phone-ang': 1500, 'tag-phone-css': 2500 },
+        }),
+        makeBookmark({
+          id: 'bm-concurrent',
+          url: 'https://vitest.dev/',
+          title: 'Vitest Old Title',
+          description: 'Phone concurrent edit',
+          imageUrl: 'https://vitest.dev/b.png',
+          iconUrl: 'https://vitest.dev/b.ico',
+          tagIds: ['tag-phone-ang', 'tag-phone-css', 'tag-removed-on-a'],
+          removedTagIds: ['tag-a-only'],
+          createdAt: 1000,
+          updatedAt: 3500,
+          usage: { 'dev-phone': 3 },
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 1000,
+            description: 3500,
+            descriptionPrevHash: hashText(baseDesc),
+            imageUrl: 3000,
+            iconUrl: 3000,
+          },
+          tagUpdatedAt: {
+            'tag-phone-ang': 1000,
+            'tag-phone-css': 3500,
+            'tag-removed-on-a': 2000,
+            'tag-a-only': 2500,
+          },
+        }),
+        makeBookmark({
+          id: 'bm-same-desc-tie',
+          url: 'https://playwright.dev/',
+          title: 'Playwright',
+          description: 'Same text',
+          tagIds: ['tag-shared'],
+          createdAt: 1000,
+          updatedAt: 2500,
+          fieldUpdatedAt: {
+            url: 1000,
+            title: 1000,
+            description: 2500,
+            descriptionPrevHash: hashText('prev-b'),
+          },
+        }),
+      ],
+      tags: [
+        makeTag({
+          id: 'tag-phone-ang',
+          label: 'angular',
+          description: 'Phone tag desc',
+          createdAt: 1500,
+          updatedAt: 2400,
+          descriptionUpdatedAt: 2400,
+        }),
+        makeTag({
+          id: 'tag-phone-css',
+          label: 'css',
+          createdAt: 2000,
+          updatedAt: 2000,
+        }),
+        makeTag({
+          id: 'tag-shared',
+          label: 'shared',
+          description: 'Same tag note',
+          createdAt: 1000,
+          updatedAt: 2200,
+          descriptionUpdatedAt: 2200,
+          descriptionPrevHash: hashText('tag-prev-b'),
+        }),
+      ],
+      usageEvents: [
+        { id: 'ev-p1', bookmarkId: 'bm-phone-dup', deviceId: 'dev-phone', usedAt: 2600 },
+      ],
+      personalDeviceIds: ['dev-phone'],
+    };
+
+    const snapA = extractSyncSnapshot(stateA, scope, 'dev-laptop');
+    const snapB = extractSyncSnapshot(stateB, scope, 'dev-phone');
+
+    const mergedA = mergeSyncSnapshot(stateA, snapB, scope);
+    const mergedB = mergeSyncSnapshot(stateB, snapA, scope);
+
+    const hashA = computeScopeStateHash(mergedA, scope);
+    const hashB = computeScopeStateHash(mergedB, scope);
+    expect(hashA).toBe(hashB);
+
+    // Re-merging converged states in either direction is a no-op with the exact same hash
+    const reMergedA = mergeSyncSnapshot(
+      mergedA,
+      extractSyncSnapshot(mergedB, scope, 'dev-phone'),
+      scope,
+    );
+    expect(computeScopeStateHash(reMergedA, scope)).toBe(hashA);
+    expect(reMergedA.changedBookmarks).toHaveLength(0);
+    expect(reMergedA.changedTags).toHaveLength(0);
   });
 });
