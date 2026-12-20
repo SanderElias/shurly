@@ -31,5 +31,5 @@ SHURLY_SECRET=<your-secret> node extras/sync-peer/server.mjs
 
 ## How privacy & battery work
 
-- **Zero-knowledge storage**: Your browser compresses and encrypts your personal snapshot with `AES-256-GCM` before sending it. The server stores the encrypted blob verbatim without parsing or decrypting your bookmarks.
+- **Encrypted in transit & on disk (trusted personal peer)**: Your browser compresses and encrypts your personal snapshot with `AES-256-GCM` before sending it. Public MQTT relays are strictly zero-knowledge (they never see `SHURLY_SECRET` or plaintext). The sync peer itself is intended to run on hardware you control; it holds `SHURLY_SECRET` for room authentication and stores the encrypted blob verbatim on disk without parsing your bookmarks.
 - **Battery-friendly**: ShURLy only connects while the app is open in the foreground and closes the socket as soon as you switch away or lock your phone. When you reopen ShURLy (or come back online), it compares a short state hash and only transfers data if something actually changed.

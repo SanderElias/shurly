@@ -111,7 +111,7 @@ export async function deriveVaultRoomId(secret: string): Promise<string> {
 
 /**
  * Compresses (when supported) and encrypts a personal SyncSnapshot into an opaque
- * blob string stored verbatim by the blind sync peer.
+ * blob string stored verbatim by your self-hosted sync peer without schema parsing.
  */
 export async function encodeVaultBlob(snapshot: SyncSnapshot, secret: string): Promise<string> {
   const subtle = assertSubtleCrypto();
